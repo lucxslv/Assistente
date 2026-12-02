@@ -40,10 +40,11 @@ def test_match_memories_returns_full_shape_consumed_by_search():
     assert "DROP FUNCTION IF EXISTS match_memories" in migrations.MIGRATION_SQL
 
 
-def test_dedup_query_selects_five_named_fields():
-    """A desduplicação não pode depender da ordem das quatro colunas antigas."""
+def test_dedup_query_selects_five_named_fields_and_filters_owner_case_insensitively():
+    """A desduplicação deve aceitar aliases legados de e-mail com qualquer caixa."""
     source = inspect.getsource(MemoryDatabase.add_or_reinforce_memory)
     assert "SELECT id, content, confidence, importance, metadata" in source
+    assert "LOWER(user_id) = LOWER(%s)" in source
 
 
 def test_cleanup_does_not_drop_live_tenant_columns():

@@ -106,6 +106,7 @@ class MemoryExtractor:
         assistant_reply: str,
         user_id: str = "default",
         thread_id: Optional[str] = None,
+        user_email: Optional[str] = None,
     ) -> None:
         """Executa a análise em segundo plano de forma desacoplada."""
         clean_text = user_text.strip().lower()
@@ -213,6 +214,7 @@ CHARLIE: {assistant_reply[:500]}
                             category=m_type,
                             importance=imp,
                             confidence=conf,
+                            user_email=user_email,
                         )
                         saved_via_pool = bool(res_id)
                 except Exception as p_err:
@@ -226,6 +228,7 @@ CHARLIE: {assistant_reply[:500]}
                         confidence=conf,
                         user_id=user_id,
                         action=action,
+                        user_email=user_email,
                     )
                 saved_count += 1
 

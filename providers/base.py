@@ -4,6 +4,10 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 
+class ProviderAuthenticationError(RuntimeError):
+    """Raised when an LLM provider rejects its configured credentials."""
+
+
 @dataclass
 class ToolCall:
     id: str

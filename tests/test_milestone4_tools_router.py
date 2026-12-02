@@ -3,7 +3,7 @@
 import asyncio
 import time
 from core.pipeline import AssistantPipeline
-from providers.base import StreamChunk, ToolCall
+from providers.base import ProviderAuthenticationError, StreamChunk, ToolCall
 from providers.gemini import GeminiProvider
 from brain.router.router import LLMRouter, RouteMode
 from tools.registry import ToolRegistry
@@ -87,6 +87,45 @@ def test_gemini_provider_alias_resolution():
 
     models_lite = GeminiProvider._resolve_models_to_try("gemini-3.5-flash-lite")
     assert models_lite[0] == "gemini-3.5-flash-lite"
+
+
+def test_gemini_identifies_invalid_api_key_errors():
+    assert GeminiProvider._is_invalid_api_key_error(
+        RuntimeError("400 INVALID_ARGUMENT: API_KEY_INVALID")
+    )
+    assert GeminiProvider._is_invalid_api_key_error(
+        RuntimeError("API key not valid. Please pass a valid API key.")
+    )
+    assert not GeminiProvider._is_invalid_api_key_error(RuntimeError("503 Service Unavailable"))
+
+
+def test_pipeline_does_not_retry_models_after_authentication_failure():
+    pipeline = AssistantPipeline(init_audio=False)
+    calls = []
+
+    async def fail_with_invalid_credentials(**kwargs):
+        calls.append(kwargs["model_override"])
+        raise ProviderAuthenticationError("A chave GEMINI_API_KEY foi rejeitada pelo Google.")
+        yield
+
+    pipeline.llm.chat_stream = fail_with_invalid_credentials
+    pipeline.router.get_fallback_chain = lambda decision: [("gemini", "another-model")]
+    pipeline._get_llm_provider = lambda provider_name=None: pipeline.llm
+
+    async def collect():
+        return [
+            event
+            async for event in pipeline.run_pipeline_stream(
+                "Oi",
+                thread_id="invalid-gemini-key",
+                user_id="test-user",
+            )
+        ]
+
+    events = asyncio.run(collect())
+
+    assert len(calls) == 1
+    assert any(event.type == "error" for event in events)
 
 
 def test_pipeline_stream_fallback_and_structured_tool_events():

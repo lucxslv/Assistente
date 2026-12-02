@@ -10,6 +10,7 @@ from api.routes import auth, chat, messages, settings, system, threads, tools, a
 
 logger = logging.getLogger("charlie.api")
 logging.basicConfig(level=logging.INFO)
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 @asynccontextmanager

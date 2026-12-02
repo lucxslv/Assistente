@@ -13,28 +13,48 @@ from memory.database import db
 class MemoryRetriever:
     """Consolida memórias semânticas e episódicas para injeção inteligente de contexto dinâmico."""
 
-    def get_summary_context(self, query: Optional[str] = None, user_id: Optional[str] = None) -> str:
+    def get_summary_context(
+        self,
+        query: Optional[str] = None,
+        user_id: Optional[str] = None,
+        user_email: Optional[str] = None,
+    ) -> str:
         """Retorna apenas as memórias relevantes selecionadas por relevância e importância.
         
         NUNCA envia toda a memória para o LLM. Apenas os itens pertinentes à consulta atual.
         """
         try:
-            from api.routes.auth import current_user_id_var
-            uid = user_id or current_user_id_var.get()
+            from api.routes.auth import current_user_email_var, current_user_id_var
+            authenticated_uid = current_user_id_var.get()
+            uid = user_id or authenticated_uid
+            email = (
+                (user_email or current_user_email_var.get())
+                if str(authenticated_uid) == str(uid)
+                else ""
+            )
         except Exception:
             uid = user_id or "default"
+            email = ""
 
         sections: List[str] = []
+        if not uid or str(uid).strip().lower() in {"default", "none", "null"}:
+            return "Nenhuma memória relevante registrada para esta interação."
+
+        owner_kwargs = {"user_id": uid}
+        if email:
+            owner_kwargs["user_email"] = email
 
         # 1. Preferências diretas do usuário (Context Budgeting: máx 4)
-        prefs = db.get_all_preferences(user_id=uid)
+        prefs = db.get_all_preferences(**owner_kwargs)
         if prefs:
             pref_lines = [f"- {k}: {v}" for k, v in list(prefs.items())[:4]]
             sections.append("## Preferências Diretas do Usuário:\n" + "\n".join(pref_lines))
 
         # 2. Busca semântica e episódica vetorial (RAG) (Context Budgeting: máx 3 episódicas, máx 4 semânticas)
         if query and query.strip():
-            matches = db.search_memories(query, limit=7, threshold=0.35, user_id=uid)
+            matches = db.search_memories(
+                query, limit=7, threshold=0.35, **owner_kwargs
+            )
             episodic_matches: List[str] = []
             semantic_matches: List[str] = []
 
@@ -62,7 +82,7 @@ class MemoryRetriever:
 
         # 3. Fallback se não houver query ou matches semânticos: exibe até 3 fatos de maior importância
         if len(sections) <= 1:
-            facts = db.get_all_facts(user_id=uid)
+            facts = db.get_all_facts(**owner_kwargs)
             if facts:
                 sections.append(
                     "## Fatos Gerais Conhecidos sobre o Usuário:\n"

@@ -849,10 +849,12 @@ class ToolRegistry:
                 return "Segurança: O fato contém padrões de chaves, segredos ou senhas confidenciais e foi bloqueado para evitar vazamento em memória permanente."
 
         try:
-            from api.routes.auth import current_user_id_var
+            from api.routes.auth import current_user_email_var, current_user_id_var
             uid = str(current_user_id_var.get() or "").strip()
+            user_email = current_user_email_var.get().strip().lower()
         except Exception:
             uid = ""
+            user_email = ""
         if not uid or uid.lower() in {"default", "none", "null"}:
             return "Erro: usuário autenticado é obrigatório para memorizar um fato."
 
@@ -873,14 +875,25 @@ class ToolRegistry:
             from api.services.chat_persistence import save_user_memory_entry
             pool = await get_or_init_db_pool()
             if pool:
-                res_id = await save_user_memory_entry(pool, user_id=uid, fact=clean_fact, category=category)
+                res_id = await save_user_memory_entry(
+                    pool,
+                    user_id=uid,
+                    fact=clean_fact,
+                    category=category,
+                    user_email=user_email,
+                )
                 saved_via_pool = bool(res_id)
         except Exception as e:
             logger.warning(f"Erro ao salvar memória assíncrona: {e}")
 
         if not saved_via_pool:
             try:
-                result = db.add_memory(clean_fact, category=category, user_id=uid)
+                result = db.add_memory(
+                    clean_fact,
+                    category=category,
+                    user_id=uid,
+                    user_email=user_email,
+                )
                 saved_via_fallback = isinstance(result, dict) and result.get("action") in {
                     "created", "reinforced", "superseded"
                 }
@@ -898,10 +911,12 @@ class ToolRegistry:
             return "Erro: Chave e valor da preferência são obrigatórios."
 
         try:
-            from api.routes.auth import current_user_id_var
+            from api.routes.auth import current_user_email_var, current_user_id_var
             uid = str(current_user_id_var.get() or "").strip()
+            user_email = current_user_email_var.get().strip().lower()
         except Exception:
             uid = ""
+            user_email = ""
         if not uid or uid.lower() in {"default", "none", "null"}:
             return "Erro: usuário autenticado é obrigatório para salvar uma preferência."
 
@@ -912,14 +927,18 @@ class ToolRegistry:
             from api.services.chat_persistence import save_user_preference_entry
             pool = await get_or_init_db_pool()
             if pool:
-                res_id = await save_user_preference_entry(pool, user_id=uid, key=clean_k, value=clean_v)
+                res_id = await save_user_preference_entry(
+                    pool, user_id=uid, key=clean_k, value=clean_v, user_email=user_email
+                )
                 saved_via_pool = bool(res_id)
         except Exception as e:
             logger.warning(f"Erro ao salvar preferência assíncrona: {e}")
 
         if not saved_via_pool:
             try:
-                saved_via_fallback = bool(db.set_preference(clean_k, clean_v, user_id=uid))
+                saved_via_fallback = bool(
+                    db.set_preference(clean_k, clean_v, user_id=uid, user_email=user_email)
+                )
             except Exception as e:
                 logger.debug(f"Aviso sync db.set_preference: {e}")
 
@@ -1034,4 +1053,3 @@ class ToolRegistry:
 
 # Instância global do registry para uso compartilhado
 registry = ToolRegistry()
-

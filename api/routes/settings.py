@@ -137,9 +137,16 @@ async def update_settings(
         for k, v in updates.items():
             if k != "home_assistant_token" and v is not None:
                 try:
-                    db.save_preference(f"setting_{k}", json.dumps(v) if isinstance(v, (list, dict, bool)) else str(v), user_id=uid)
-                except Exception:
-                    pass
+                    saved = db.set_preference(
+                        f"setting_{k}",
+                        json.dumps(v) if isinstance(v, (list, dict, bool)) else str(v),
+                        user_id=uid,
+                        user_email=user.get("email"),
+                    )
+                    if not saved:
+                        logger.warning("Preferência de configuração não persistida: %s", k)
+                except Exception as e:
+                    logger.warning("Falha ao persistir preferência de configuração %s: %s", k, e)
 
     sanitized_updates = {k: ("***" if k == "home_assistant_token" and v else v) for k, v in updates.items()}
     return {
@@ -223,8 +230,9 @@ async def test_home_assistant_connection(
 async def get_user_memory(user: dict = Depends(get_current_user)):
     """Retorna as memórias semânticas e episódicas do usuário autenticado."""
     user_id = str(user["id"])
-    facts = db.get_all_facts(user_id=user_id)
-    prefs = db.get_all_preferences(user_id=user_id)
+    user_email = user.get("email")
+    facts = db.get_all_facts(user_id=user_id, user_email=user_email)
+    prefs = db.get_all_preferences(user_id=user_id, user_email=user_email)
     return {
         "user_id": user_id,
         "facts": facts,
@@ -260,7 +268,7 @@ async def get_user_model_profile(user: dict = Depends(get_current_user)):
 async def clear_user_memory(user: dict = Depends(get_current_user)):
     """Limpa todas as memórias episódicas e preferências do usuário autenticado."""
     user_id = str(user["id"])
-    db.clear_all_memories(user_id=user_id)
+    db.clear_all_memories(user_id=user_id, user_email=user.get("email"))
     return {
         "status": "success",
         "message": "Memórias episódicas apagadas com sucesso.",

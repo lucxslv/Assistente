@@ -8,13 +8,18 @@ import uuid
 from typing import Any, Optional
 
 from config import config
-from providers.base import BaseLLMProvider, LLMResponse, ToolCall
+from providers.base import BaseLLMProvider, LLMResponse, ProviderAuthenticationError, ToolCall
 
 logger = logging.getLogger(__name__)
 
 class GeminiProvider(BaseLLMProvider):
     def __init__(self) -> None:
         self.last_usage_metadata: Optional[dict[str, Any]] = None
+
+    @staticmethod
+    def _is_invalid_api_key_error(error: Exception) -> bool:
+        message = str(error).lower()
+        return "api_key_invalid" in message or "api key not valid" in message
 
     @staticmethod
     def _resolve_models_to_try(raw_model: str) -> list[str]:
@@ -134,11 +139,17 @@ class GeminiProvider(BaseLLMProvider):
 
                     return LLMResponse(content=content.strip(), tool_calls=tool_calls)
                 except Exception as model_err:
+                    if self._is_invalid_api_key_error(model_err):
+                        raise ProviderAuthenticationError(
+                            "A chave GEMINI_API_KEY foi rejeitada pelo Google."
+                        ) from model_err
                     logger.warning("Falha com modelo %s no google-genai: %s", current_model_name, model_err)
                     if current_model_name == models_to_try[-1]:
                         raise model_err
 
         except Exception as genai_err:
+            if isinstance(genai_err, ProviderAuthenticationError):
+                raise
             logger.exception("Erro na API do Gemini (google-genai): %s", genai_err)
             return LLMResponse(content="Ocorreu um erro interno de API do Gemini.")
 
@@ -283,6 +294,10 @@ class GeminiProvider(BaseLLMProvider):
                     return
                 elif kind == "error":
                     logger.warning("Falha no streaming moderno com modelo %s (%s).", current_model_name, val)
+                    if isinstance(val, Exception) and self._is_invalid_api_key_error(val):
+                        raise ProviderAuthenticationError(
+                            "A chave GEMINI_API_KEY foi rejeitada pelo Google."
+                        ) from val
                     failed = True
                     error_val = val
                     break

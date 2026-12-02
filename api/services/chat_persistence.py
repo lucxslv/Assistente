@@ -685,6 +685,7 @@ async def save_user_memory_entry(
     category: str = "general",
     importance: float = 0.85,
     confidence: float = 0.90,
+    user_email: Optional[str] = None,
 ) -> str:
     """Salva um fato ou conhecimento duradouro sobre o usuário na tabela UserMemory com deduplicação semântica e filtro estrito de relevância."""
     if not pool or not fact or not fact.strip():
@@ -692,6 +693,10 @@ async def save_user_memory_entry(
     if not str(user_id or "").strip() or str(user_id).strip().lower() in {"default", "none", "null"}:
         logger.warning("[chat_persistence] Gravação de memória bloqueada: user_id real obrigatório.")
         return ""
+    owner_ids = list(dict.fromkeys(
+        owner for owner in (str(user_id).strip(), (user_email or "").strip().lower())
+        if owner and owner.lower() not in {"default", "none", "null"}
+    ))
 
     clean_fact = fact.strip()
     cat = (category or "general").strip()
@@ -729,7 +734,7 @@ async def save_user_memory_entry(
                     """
                     SELECT id, confidence, importance, metadata, content
                     FROM public."UserMemory"
-                    WHERE user_id = $1 AND (
+                    WHERE LOWER(user_id) = ANY($1) AND (
                         content ILIKE $2
                         OR fact ILIKE $2
                         OR (embedding IS NOT NULL AND embedding <=> $3::vector < 0.16)
@@ -737,18 +742,18 @@ async def save_user_memory_entry(
                     ORDER BY (CASE WHEN content ILIKE $2 THEN 0 ELSE 1 END), updated_at DESC
                     LIMIT 1
                     """,
-                    str(user_id), clean_fact, vec_str
+                    owner_ids, clean_fact, vec_str
                 )
             else:
                 existing = await conn.fetchrow(
                     """
                     SELECT id, confidence, importance, metadata, content
                     FROM public."UserMemory"
-                    WHERE user_id = $1 AND (content ILIKE $2 OR fact ILIKE $2)
+                    WHERE LOWER(user_id) = ANY($1) AND (content ILIKE $2 OR fact ILIKE $2)
                     ORDER BY updated_at DESC
                     LIMIT 1
                     """,
-                    str(user_id), clean_fact
+                    owner_ids, clean_fact
                 )
 
             if existing:
@@ -775,16 +780,17 @@ async def save_user_memory_entry(
                 await conn.execute(
                     """
                     UPDATE public."UserMemory"
-                    SET confidence = $1,
-                        importance = $2,
-                        metadata = $3,
-                        content = $4,
-                        fact = $4,
-                        updated_at = $5,
-                        last_confirmed_at = $5
-                    WHERE id = $6
+                    SET user_id = $1,
+                        confidence = $2,
+                        importance = $3,
+                        metadata = $4,
+                        content = $5,
+                        fact = $5,
+                        updated_at = $6,
+                        last_confirmed_at = $6
+                    WHERE id = $7
                     """,
-                    new_conf, new_imp, json.dumps(sim_meta), best_text, now, sim_id
+                    str(user_id), new_conf, new_imp, json.dumps(sim_meta), best_text, now, sim_id
                 )
                 logger.info(f"[chat_persistence] Memória reforçada (ID={sim_id}) para {user_id}: '{best_text[:50]}...' (conf={new_conf}, imp={new_imp})")
                 return str(sim_id)
@@ -826,6 +832,7 @@ async def save_user_preference_entry(
     user_id: str,
     key: str,
     value: str,
+    user_email: Optional[str] = None,
 ) -> str:
     """Salva ou atualiza uma preferência do usuário na tabela UserPreference."""
     if not pool or not key or not value:
@@ -838,9 +845,23 @@ async def save_user_preference_entry(
     v = value.strip()
     pref_id = uuid.uuid4()
     now = datetime.datetime.now(datetime.timezone.utc)
+    legacy_email = (user_email or "").strip().lower()
 
     try:
         async with _db_connection_scope(pool) as conn:
+            if legacy_email and legacy_email != str(user_id).strip().lower():
+                await conn.execute(
+                    """
+                    UPDATE public."UserPreference"
+                    SET user_id = $1, value = $3, updated_at = $4
+                    WHERE LOWER(user_id) = $2 AND key = $5
+                      AND NOT EXISTS (
+                          SELECT 1 FROM public."UserPreference"
+                          WHERE user_id = $1 AND key = $5
+                      )
+                    """,
+                    str(user_id), legacy_email, v, now, k
+                )
             await conn.execute(
                 """
                 INSERT INTO public."UserPreference" (id, user_id, key, value, created_at, updated_at)
@@ -861,10 +882,15 @@ async def get_user_memory_facts(
     pool: asyncpg.Pool,
     user_id: str,
     limit: int = 15,
+    user_email: Optional[str] = None,
 ) -> list[str]:
     """Busca as memórias ativas do usuário com isolamento estrito e deduplicação semântica em memória."""
-    if not pool or not user_id:
+    if not pool or not user_id or str(user_id).strip().lower() in {"default", "none", "null"}:
         return []
+    owner_ids = list(dict.fromkeys(
+        owner for owner in (str(user_id).strip(), (user_email or "").strip().lower())
+        if owner and owner.lower() not in {"default", "none", "null"}
+    ))
     try:
         limit = int(float(limit)) if limit else 15
     except (ValueError, TypeError):
@@ -875,11 +901,11 @@ async def get_user_memory_facts(
                 """
                 SELECT COALESCE(fact, content) as content
                 FROM public."UserMemory"
-                WHERE user_id = $1
+                WHERE LOWER(user_id) = ANY($1)
                 ORDER BY importance DESC, updated_at DESC
                 LIMIT $2
                 """,
-                str(user_id), limit * 3
+                owner_ids, limit * 3
             )
             seen = set()
             unique_facts = []
@@ -903,22 +929,31 @@ async def get_user_memory_facts(
 async def get_user_preferences_dict(
     pool: asyncpg.Pool,
     user_id: str,
+    user_email: Optional[str] = None,
 ) -> dict[str, str]:
     """Busca todas as preferências ativas do usuário com isolamento estrito."""
-    if not pool or not user_id:
+    if not pool or not user_id or str(user_id).strip().lower() in {"default", "none", "null"}:
         return {}
+    owner_ids = list(dict.fromkeys(
+        owner for owner in (str(user_id).strip(), (user_email or "").strip().lower())
+        if owner and owner.lower() not in {"default", "none", "null"}
+    ))
     try:
         async with _db_connection_scope(pool) as conn:
             rows = await conn.fetch(
                 """
                 SELECT key, value
                 FROM public."UserPreference"
-                WHERE user_id = $1
+                WHERE LOWER(user_id) = ANY($1)
                 ORDER BY updated_at DESC
                 """,
-                str(user_id)
+                owner_ids
             )
-            return {r["key"]: r["value"] for r in rows if r["key"] and r["value"]}
+            preferences: dict[str, str] = {}
+            for row in rows:
+                if row["key"] and row["value"]:
+                    preferences.setdefault(row["key"], row["value"])
+            return preferences
     except Exception as e:
         logger.warning(f"[chat_persistence] Erro ao buscar UserPreference para {user_id}: {e}")
         return {}
@@ -1513,5 +1548,3 @@ async def get_message_feedback_map(
             pass
 
     return result
-
-

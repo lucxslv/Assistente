@@ -241,6 +241,7 @@ class AssistantPipeline:
         import uuid
         from tools.registry import ToolScope
         from core.execution.contracts import ToolCall
+        from providers.base import ProviderAuthenticationError
 
         def _is_cancelled() -> bool:
             return bool(cancel_event and getattr(cancel_event, "is_set", lambda: False)())
@@ -252,9 +253,14 @@ class AssistantPipeline:
         # Resolve identidade antes de qualquer leitura de estado retomável.
         try:
             from api.routes.auth import current_user_id_var, current_user_email_var, current_user_name_var
-            uid = user_id or current_user_id_var.get()
+            authenticated_uid = current_user_id_var.get()
+            uid = user_id or authenticated_uid
             uname = user_name or current_user_name_var.get()
-            uemail = current_user_email_var.get()
+            uemail = (
+                current_user_email_var.get()
+                if str(authenticated_uid) == str(uid)
+                else ""
+            )
             current_user_id_var.set(uid)
             if uname:
                 current_user_name_var.set(uname)
@@ -378,8 +384,8 @@ class AssistantPipeline:
             from api.services.chat_persistence import get_user_memory_facts, get_user_preferences_dict, search_user_chat_history
             pool = await get_or_init_db_pool()
             if pool and uid and uid != "default":
-                user_facts = await get_user_memory_facts(pool, uid, limit=15)
-                user_prefs = await get_user_preferences_dict(pool, uid)
+                user_facts = await get_user_memory_facts(pool, uid, limit=15, user_email=uemail)
+                user_prefs = await get_user_preferences_dict(pool, uid, user_email=uemail)
 
                 # Etapa 5.1: Cross-Chat Context proativo (busca automática se usuário fizer menção a outros chats)
                 cross_triggers = [
@@ -409,7 +415,9 @@ class AssistantPipeline:
             logger.warning(f"Aviso ao carregar memórias ativas para o prompt: {mem_err}")
 
         # Recuperador de Memória Semântica (RAG)
-        memory_str = self.retriever.get_summary_context(query=user_text or "sistema", user_id=uid)
+        memory_str = self.retriever.get_summary_context(
+            query=user_text or "sistema", user_id=uid, user_email=uemail
+        )
 
         # Etapa 6: Selecionador de Ferramentas e Configuração do Prompt Adaptativo
         system_prompt = build_system_prompt(
@@ -561,8 +569,12 @@ class AssistantPipeline:
                 self.last_error_detail = str(e)
                 self.last_fallback_reason = str(e)
 
-                fallback_candidates = self.router.get_fallback_chain(route_decision)
-                if not fallback_candidates:
+                fallback_candidates = (
+                    []
+                    if isinstance(e, ProviderAuthenticationError)
+                    else self.router.get_fallback_chain(route_decision)
+                )
+                if not fallback_candidates and not isinstance(e, ProviderAuthenticationError):
                     fb_default = config_module.config.gemini_model
                     if fb_default == route_decision.model_name:
                         fb_default = "gemini-2.5-flash-lite" if route_decision.model_name != "gemini-2.5-flash-lite" else "gemini-2.5-flash"
@@ -848,6 +860,7 @@ class AssistantPipeline:
                     assistant_reply=final_reply,
                     user_id=uid,
                     thread_id=thread_id,
+                    user_email=uemail,
                 )
             )
         except Exception as e:
