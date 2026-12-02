@@ -67,6 +67,18 @@ def test_router_valid_model_names_and_fallback_chain():
     assert ("gemini", "gemini-3.5-flash-lite") in chain
 
 
+def test_router_routes_multistep_tasks_through_reasoning_model():
+    r = LLMRouter()
+
+    decision = r.route(
+        "Crie uma pasta chamada teste, coloque um arquivo README nela e escreva 'Olá'.",
+        preferred_provider="gemini",
+    )
+
+    assert decision.mode == RouteMode.REASONING
+    assert decision.model_name == r.REASONING_GEMINI_MODEL
+
+
 def test_gemini_provider_alias_resolution():
     """Garante que aliases antigos ou inexistentes são resolvidos para modelos Gemini válidos."""
     models = GeminiProvider._resolve_models_to_try("gemini-3.8-flash")

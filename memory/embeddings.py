@@ -68,4 +68,3 @@ def generate_embedding(text: str, model: str = EMBEDDING_MODEL) -> Optional[List
             logger.error(f"Erro ao gerar embedding com google-genai para '{text[:30]}...': {e}")
 
     return None
-

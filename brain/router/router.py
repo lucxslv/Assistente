@@ -177,8 +177,8 @@ class LLMRouter:
         reason = "Consulta casual ou comando direto (Fast Route selecionada)"
 
         if is_agentic:
-            mode = RouteMode.AGENTIC
-            reason = "Objetivo multi-etapas autônomo detectado (Fluxo Agêntico DAG ativado)"
+            is_complex = True
+            reason = "Objetivo multi-etapas detectado (Reasoning Route selecionada)"
         else:
             # 1. Indicadores de alta complexidade
             if intent in (IntentCategory.PROGRAMMING, IntentCategory.MATH):
@@ -191,27 +191,21 @@ class LLMRouter:
                 is_complex = True
                 reason = "Prompt extenso ou bloco de código complexo"
 
-            mode = RouteMode.REASONING if is_complex else RouteMode.FAST
+        mode = RouteMode.REASONING if is_complex else RouteMode.FAST
 
         # Seleção do modelo baseado no provedor e rota
         if provider == "gemini":
-            if mode == RouteMode.AGENTIC:
-                model = self.AGENTIC_GEMINI_MODEL
-            elif mode == RouteMode.REASONING:
+            if mode == RouteMode.REASONING:
                 model = self.REASONING_GEMINI_MODEL
             else:
                 model = self.FAST_GEMINI_MODEL
         elif provider == "openai":
-            if mode == RouteMode.AGENTIC:
-                model = self.AGENTIC_OPENAI_MODEL
-            elif mode == RouteMode.REASONING:
+            if mode == RouteMode.REASONING:
                 model = self.REASONING_OPENAI_MODEL
             else:
                 model = self.FAST_OPENAI_MODEL
         elif provider == "groq":
-            if mode == RouteMode.AGENTIC:
-                model = self.AGENTIC_GROQ_MODEL
-            elif mode == RouteMode.REASONING:
+            if mode == RouteMode.REASONING:
                 model = self.REASONING_GROQ_MODEL
             else:
                 model = self.FAST_GROQ_MODEL
@@ -272,4 +266,3 @@ router = LLMRouter()
 def is_agentic_task(text: str) -> bool:
     """Helper global para verificar se uma intenção exige orquestração agêntica."""
     return router.is_agentic_task(text)
-
