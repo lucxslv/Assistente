@@ -20,6 +20,7 @@ assistente/
 │
 ├── desktop/                 # Cliente Nativo Desktop (Tauri 2.0 Rust + React 19)
 ├── web-chat/                # Cliente Web Standalone (React 19 + Vite -> Vercel Web-Charlie)
+├── shared/                  # Renderer React compartilhado, protocolo rico e tokens de design
 ├── landing/                 # Landing Page Institucional Estática (HTML/CSS/JS)
 │
 ├── scripts/                 # Scripts Utilitários e de Automação
@@ -54,10 +55,14 @@ assistente/
 - **Execução:** Execute `run_desktop.bat` na raiz ou `npm --prefix desktop run tauri dev`.
 
 ### 🌐 Web Chat (`web-chat/`)
-- **Tecnologias:** React 19 + Vite + TypeScript + Tailwind CSS + Lucide Icons + KaTeX.
-- **Função:** Cliente web responsivo (Mobile-First / PWA), com redesign Clean Technical, busca por conteúdo, fixação (`pin`) e arquivamento (`archive`) de conversas, anexos estruturados em chips (sem despejo de texto bruto no balão), edição de mensagens com truncamento determinístico, regeneração de resposta, avaliação 👍/👎, syntax highlighting leve (`CodeBlock.tsx`), cards dinâmicos de ferramentas (`ToolCallCard`), modal de edição de perfil (`ProfileModal.tsx`), recuperação de senha e painel administrativo (`AuditDashboard.tsx`).
+- **Tecnologias:** React 19 + Vite + TypeScript + Tailwind CSS + Lucide Icons + KaTeX + Prism.
+- **Função:** Cliente web responsivo (Mobile-First / PWA), com redesign Clean Technical, busca por conteúdo, fixação (`pin`) e arquivamento (`archive`) de conversas, anexos estruturados em chips (sem despejo de texto bruto no balão), edição de mensagens com truncamento determinístico, regeneração de resposta, avaliação 👍/👎, renderer Markdown compartilhado, cards dinâmicos de ferramentas (`ToolCallCard`), modal de edição de perfil (`ProfileModal.tsx`), recuperação de senha e painel administrativo (`AuditDashboard.tsx`).
 - **Repositório Conectado:** [`lucxslv/Web-Charlie.git`](https://github.com/lucxslv/Web-Charlie.git).
-- **Deploy:** Execute `deploy-web.bat` na raiz (somente mediante autorização). A Vercel publica em `https://web-charlie.vercel.app`.
+- **Deploy:** `.\deploy-web.ps1 -DryRun` valida a exportação autônoma sem enviar alterações. O deploy normal empacota o renderer compartilhado, instala dependências limpas e valida o build antes do push para `https://web-charlie.vercel.app`.
+
+### 📦 UI Compartilhada (`shared/`)
+- **Função:** Contrato e validação de blocos ricos usados pelo Desktop e Web Chat. O renderer oferece Markdown/GFM, matemática, HTML restrito e sanitizado, blocos de código com Prism e abas locais acessíveis por teclado.
+- **Dependências:** Execute `npm ci --prefix shared` após clonar ou atualizar dependências compartilhadas; depois use os builds normais de `desktop/` e `web-chat/`. A exportação do Web Chat inclui somente `shared/src/rich-content`, sem depender de `shared/node_modules`.
 
 ### 🚀 Landing Page (`landing/`)
 - **Tecnologias:** HTML5 semântico, CSS moderno, JavaScript vanilla, Design "Clean Technical".
@@ -100,4 +105,3 @@ assistente/
 - **`run_desktop.bat`**: Libera as portas 8005 e 1420, inicializa o backend e abre o app Desktop do Tauri.
 - **`iniciar_charlie.vbs`**: Inicia o assistente de voz em background sem janela de terminal aberta.
 - **`adicionar_ao_startup.bat`**: Registra o atalho do Charlie no Inicializar do Windows.
-

@@ -446,36 +446,46 @@ class AssistantPipeline:
                 from core.widgets import build_server_health_widget_payload, build_storage_widget_payload
                 from tools.system_info import get_system_metrics_dict
                 m_dict = get_system_metrics_dict()
-                health_widget = build_server_health_widget_payload(
-                    cpu_percent=m_dict.get("cpu_percent", 0.0),
-                    ram_percent=m_dict.get("ram_percent", 0.0),
-                    database="healthy",
-                    websocket="connected",
-                    sse="connected",
-                    title="Desempenho & Saúde do Sistema",
-                )
-                yield StreamEvent(type="widget", data=health_widget)
+                source_label = m_dict["source_label"]
+                if m_dict.get("status") == "available":
+                    health_widget = build_server_health_widget_payload(
+                        cpu_percent=m_dict["cpu_percent"],
+                        ram_percent=m_dict["ram_percent"],
+                        database="unknown",
+                        websocket="unknown",
+                        sse="unknown",
+                        title=f"Desempenho do {source_label}",
+                    )
+                    yield StreamEvent(type="widget", data=health_widget)
 
-                # Se mencionar especificamente disco / armazenamento
-                if any(dk in u_lower for dk in ["disco", "armazenamento", "ssd", "hd", "espaço"]):
-                    disk_info = m_dict.get("disk")
-                    if disk_info:
-                        storage_widget = build_storage_widget_payload(
-                            title="Armazenamento Local (Disco C:)",
-                            used_percent=disk_info["percent"],
-                            used_label=f"{disk_info['used_gb']} GB",
-                            total_label=f"{disk_info['total_gb']} GB",
-                        )
-                        yield StreamEvent(type="widget", data=storage_widget)
+                    if any(dk in u_lower for dk in ["disco", "armazenamento", "ssd", "hd", "espaço"]):
+                        disk_info = m_dict.get("disk")
+                        if disk_info:
+                            storage_title = f"Armazenamento do {source_label}"
+                            storage_widget = build_storage_widget_payload(
+                                title=storage_title,
+                                used_percent=disk_info["percent"],
+                                used_label=f"{disk_info['used_gb']} GB",
+                                total_label=f"{disk_info['total_gb']} GB",
+                            )
+                            yield StreamEvent(type="widget", data=storage_widget)
 
-                # Alimenta o system_prompt com métricas precisas atuais
-                system_prompt += (
-                    f"\n\n[MÉTRICAS REAIS DE HARDWARE DO COMPUTADOR AGORA]:\n"
-                    f"- CPU: {m_dict.get('cpu_percent', 0.0):.1f}%\n"
-                    f"- RAM: {m_dict.get('ram_percent', 0.0):.1f}% ({m_dict.get('ram_used_gb', 0.0)} GB usados de {m_dict.get('ram_total_gb', 0.0)} GB)\n"
-                    f"- Status do Sistema: Operacional e responsivo.\n"
-                    f"Apresente uma resposta concisa, natural e profissional baseada EXCLUSIVAMENTE nestes números reais coletados."
-                )
+                    system_prompt += (
+                        f"\n\n[MÉTRICAS REAIS DO {source_label.upper()}]:\n"
+                        f"- CPU: {m_dict['cpu_percent']:.1f}%\n"
+                        f"- RAM: {m_dict['ram_percent']:.1f}% "
+                        f"({m_dict['ram_used_gb']} GB usados de {m_dict['ram_total_gb']} GB)\n"
+                        "- Métricas coletadas com sucesso no ambiente indicado.\n"
+                        f"Identifique explicitamente a origem como {source_label}. "
+                        "Não apresente métricas do runtime cloud como se fossem do PC do usuário. "
+                        "Baseie a resposta exclusivamente nestes valores."
+                    )
+                else:
+                    system_prompt += (
+                        f"\n\n[MÉTRICAS DO {source_label.upper()} INDISPONÍVEIS]: "
+                        "Não invente CPU, RAM, armazenamento ou estado operacional; "
+                        "informe que os dados não puderam ser coletados."
+                    )
             except Exception as w_err:
                 logger.warning(f"Aviso ao emitir widget de hardware: {w_err}")
 
@@ -799,15 +809,17 @@ class AssistantPipeline:
                         from core.widgets import build_server_health_widget_payload
                         from tools.system_info import get_system_metrics_dict
                         m_dict = get_system_metrics_dict()
-                        health_widget = build_server_health_widget_payload(
-                            cpu_percent=m_dict.get("cpu_percent", 0.0),
-                            ram_percent=m_dict.get("ram_percent", 0.0),
-                            database="healthy",
-                            websocket="connected",
-                            sse="connected",
-                            title="Desempenho & Saúde do Sistema",
-                        )
-                        yield StreamEvent(type="widget", data=health_widget)
+                        if m_dict.get("status") == "available":
+                            source_label = m_dict["source_label"]
+                            health_widget = build_server_health_widget_payload(
+                                cpu_percent=m_dict["cpu_percent"],
+                                ram_percent=m_dict["ram_percent"],
+                                database="unknown",
+                                websocket="unknown",
+                                sse="unknown",
+                                title=f"Desempenho do {source_label}",
+                            )
+                            yield StreamEvent(type="widget", data=health_widget)
                     except Exception as w_err:
                         logger.warning(f"Aviso ao emitir ServerHealthWidget da tool: {w_err}")
 

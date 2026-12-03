@@ -68,7 +68,20 @@ export class WidgetErrorBoundary extends React.Component<
  * Widget interativo de Saúde do Servidor e Hardware.
  */
 export const ServerHealthWidget: React.FC<{ data: ServerHealthWidgetData }> = ({ data }) => {
-  const isHealthy = data.status === "healthy" || (!data.status && data.database !== false);
+  const healthUnknown =
+    !data.status &&
+    data.database === "unknown" &&
+    data.webSocket === "unknown" &&
+    (data.sse === undefined || data.sse === "unknown");
+  const isHealthy =
+    data.status === "healthy" ||
+    (!data.status &&
+      data.database !== false &&
+      data.database !== "unknown" &&
+      data.database !== "offline" &&
+      data.webSocket !== false &&
+      data.webSocket !== "unknown" &&
+      data.webSocket !== "disconnected");
   const cpuVal = Math.min(100, Math.max(0, Math.round(data.cpuPercent || 0)));
   const ramVal = Math.min(100, Math.max(0, Math.round(data.ramPercent || 0)));
 
@@ -84,8 +97,13 @@ export const ServerHealthWidget: React.FC<{ data: ServerHealthWidgetData }> = ({
             {data.title || "Status do Sistema & Infraestrutura"}
           </span>
         </div>
-        <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[var(--surface-hover)]">
-          {isHealthy ? (
+        <div className="flex items-center gap-1.5 rounded-full bg-[var(--surface-hover)] px-2 py-0.5 text-[11px] font-medium">
+          {healthUnknown ? (
+            <>
+              <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-muted)]" />
+              <span className="text-[var(--text-muted)]">Métricas disponíveis</span>
+            </>
+          ) : isHealthy ? (
             <>
               <span className="w-1.5 h-1.5 rounded-full bg-[var(--success)] animate-pulse" />
               <span className="text-[var(--success)]">Operacional</span>
@@ -144,7 +162,9 @@ export const ServerHealthWidget: React.FC<{ data: ServerHealthWidgetData }> = ({
           <span className="flex items-center gap-1">
             <Database className="w-3 h-3" />
             <span>Banco:</span>
-            {data.database !== false && data.database !== "offline" ? (
+            {data.database === "unknown" ? (
+              <span>Não verificado</span>
+            ) : data.database !== false && data.database !== "offline" ? (
               <CheckCircle2 className="w-3 h-3 text-[var(--success)]" />
             ) : (
               <XCircle className="w-3 h-3 text-[var(--danger)]" />
@@ -153,7 +173,9 @@ export const ServerHealthWidget: React.FC<{ data: ServerHealthWidgetData }> = ({
           <span className="flex items-center gap-1">
             <Wifi className="w-3 h-3" />
             <span>WebSocket:</span>
-            {data.webSocket !== false && data.webSocket !== "disconnected" ? (
+            {data.webSocket === "unknown" ? (
+              <span>Não verificado</span>
+            ) : data.webSocket !== false && data.webSocket !== "disconnected" ? (
               <CheckCircle2 className="w-3 h-3 text-[var(--success)]" />
             ) : (
               <Clock className="w-3 h-3 text-[var(--warning)]" />

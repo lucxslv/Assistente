@@ -10,10 +10,16 @@ interface ServerHealthWidgetProps {
 }
 
 export function ServerHealthWidget({ data, onOpenMonitor }: ServerHealthWidgetProps) {
+  const healthUnknown =
+    !data.status &&
+    data.database === 'unknown' &&
+    data.webSocket === 'unknown' &&
+    (data.sse === undefined || data.sse === 'unknown');
   const isHealthy =
     data.status === 'healthy' ||
-    data.database === 'healthy' ||
-    data.database === true;
+    (!data.status &&
+      (data.database === 'healthy' || data.database === true) &&
+      (data.webSocket === 'connected' || data.webSocket === true));
 
   const handleAction = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -21,8 +27,11 @@ export function ServerHealthWidget({ data, onOpenMonitor }: ServerHealthWidgetPr
   };
 
   const isPostgresOk = data.database === 'healthy' || data.database === true;
+  const isPostgresUnknown = data.database === 'unknown';
   const isWsOk = data.webSocket === 'connected' || data.webSocket === true;
+  const isWsUnknown = data.webSocket === 'unknown';
   const isSseOk = data.sse === undefined || data.sse === 'connected' || data.sse === true;
+  const isSseUnknown = data.sse === 'unknown';
 
   return (
     <View style={styles.card}>
@@ -31,10 +40,11 @@ export function ServerHealthWidget({ data, onOpenMonitor }: ServerHealthWidgetPr
         <View
           style={[
             styles.statusDot,
-            { backgroundColor: isHealthy ? '#22C55E' : '#EF4444' },
+            { backgroundColor: healthUnknown ? '#8791A4' : isHealthy ? '#22C55E' : '#EF4444' },
           ]}
         />
         <Text style={styles.title}>{data.title ?? 'API saudável'}</Text>
+        {healthUnknown && <Text style={styles.statusNote}>Métricas disponíveis</Text>}
       </View>
 
       {/* Métricas e Serviços */}
@@ -54,31 +64,43 @@ export function ServerHealthWidget({ data, onOpenMonitor }: ServerHealthWidgetPr
         {/* PostgreSQL */}
         <View style={styles.metricRow}>
           <Text style={styles.metricLabel}>PostgreSQL</Text>
-          <Ionicons
-            name={isPostgresOk ? 'checkmark' : 'close'}
-            size={16}
-            color={isPostgresOk ? '#22C55E' : '#EF4444'}
-          />
+          {isPostgresUnknown ? (
+            <Text style={styles.metricLabel}>Não verificado</Text>
+          ) : (
+            <Ionicons
+              name={isPostgresOk ? 'checkmark' : 'close'}
+              size={16}
+              color={isPostgresOk ? '#22C55E' : '#EF4444'}
+            />
+          )}
         </View>
 
         {/* WebSocket */}
         <View style={styles.metricRow}>
           <Text style={styles.metricLabel}>WebSocket</Text>
-          <Ionicons
-            name={isWsOk ? 'checkmark' : 'close'}
-            size={16}
-            color={isWsOk ? '#22C55E' : '#EF4444'}
-          />
+          {isWsUnknown ? (
+            <Text style={styles.metricLabel}>Não verificado</Text>
+          ) : (
+            <Ionicons
+              name={isWsOk ? 'checkmark' : 'close'}
+              size={16}
+              color={isWsOk ? '#22C55E' : '#EF4444'}
+            />
+          )}
         </View>
 
         {/* SSE */}
         <View style={styles.metricRow}>
           <Text style={styles.metricLabel}>SSE</Text>
-          <Ionicons
-            name={isSseOk ? 'checkmark' : 'close'}
-            size={16}
-            color={isSseOk ? '#22C55E' : '#EF4444'}
-          />
+          {isSseUnknown ? (
+            <Text style={styles.metricLabel}>Não verificado</Text>
+          ) : (
+            <Ionicons
+              name={isSseOk ? 'checkmark' : 'close'}
+              size={16}
+              color={isSseOk ? '#22C55E' : '#EF4444'}
+            />
+          )}
         </View>
       </View>
 
@@ -118,6 +140,11 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
+  },
+  statusNote: {
+    color: '#8791A4',
+    fontSize: 11,
+    marginLeft: 'auto',
   },
   title: {
     color: '#F5F7FA',

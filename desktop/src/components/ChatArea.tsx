@@ -1,8 +1,4 @@
-﻿import React, { useState, useRef, useEffect, useMemo } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
-import rehypeKatex from "rehype-katex";
+import React, { useState, useRef, useEffect, useMemo } from "react";
 import {
   Copy,
   Check,
@@ -30,6 +26,7 @@ import { Message, MessageAttachment, ToolCallInfo, AgentArtifact } from "../type
 import { invoke } from "@tauri-apps/api/core";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { WidgetRegistry } from "./widgets/WidgetRegistry";
+import { RichContentRenderer } from "../../../shared/src/rich-content/RichContentRenderer";
 
 interface ChatAreaProps {
   messages: Message[];
@@ -54,49 +51,6 @@ interface ChatAreaProps {
   onOpenArtifact?: (artifactId: string) => void;
   onOpenMobilePair?: () => void;
 }
-
-// Componente para blocos de código com destaque e botão de cópia
-const CodeBlock: React.FC<{ language: string; code: string }> = ({ language, code }) => {
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = () => {
-    navigator.clipboard.writeText(code);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  return (
-    <div className="relative my-3 rounded-[14px] overflow-hidden border border-white/[0.06] bg-[#0A0B0E] text-left">
-      <div className="flex items-center justify-between px-3 py-1.5 bg-[#1A1A1E] border-b border-white/[0.06] text-[11px] font-mono select-none">
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-          {language || "code"}
-        </span>
-        <button
-          type="button"
-          onClick={handleCopy}
-          className="flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-elevated)] transition-colors cursor-pointer"
-        >
-          {copied ? (
-            <>
-              <Check className="w-3 h-3 text-[var(--success)]" />
-              <span className="text-[var(--success)] font-medium">Copiado</span>
-            </>
-          ) : (
-            <>
-              <Copy className="w-3 h-3" />
-              <span>Copiar</span>
-            </>
-          )}
-        </button>
-      </div>
-      <div className="p-3.5 overflow-x-auto text-[12px] font-mono leading-relaxed text-[#E6E8ED]">
-        <pre className="!bg-transparent !p-0 !m-0">
-          <code>{code}</code>
-        </pre>
-      </div>
-    </div>
-  );
-};
 
 // ReAct Tool Call Mini-Card interativo com sanfona/accordion expansível
 const ToolExecutionBadge: React.FC<{ tool: ToolCallInfo }> = ({ tool }) => {
@@ -862,118 +816,13 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                             <WidgetRegistry widget={m.widget} />
                           )}
 
-                          {/* Conteúdo Markdown com Syntax Highlighting */}
-                          <div className="prose prose-invert prose-sm max-w-none text-[var(--text-primary)]">
+                          {/* Rich content shared with the web chat */}
+                          <div className="max-w-none text-[var(--text-primary)]">
                             {m.content ? (
-                              <ReactMarkdown
-                                remarkPlugins={[remarkGfm, remarkMath]}
-                                rehypePlugins={[rehypeKatex]}
-                                components={{
-                                  p({ children }) {
-                                    return (
-                                      <p className="mb-3 leading-relaxed text-[13.5px] text-[var(--text-primary)] last:mb-0">
-                                        {children}
-                                      </p>
-                                    );
-                                  },
-                                  h1({ children }) {
-                                    return (
-                                      <h1 className="text-[17px] font-bold text-white mt-4 mb-2 pb-1 border-b border-[var(--border)]">
-                                        {children}
-                                      </h1>
-                                    );
-                                  },
-                                  h2({ children }) {
-                                    return (
-                                      <h2 className="text-[15px] font-bold text-white mt-3.5 mb-2">
-                                        {children}
-                                      </h2>
-                                    );
-                                  },
-                                  h3({ children }) {
-                                    return (
-                                      <h3 className="text-[14px] font-semibold text-[var(--accent)] mt-3 mb-1.5">
-                                        {children}
-                                      </h3>
-                                    );
-                                  },
-                                  ul({ children }) {
-                                    return (
-                                      <ul className="my-2.5 pl-5 list-disc space-y-1.5 text-[13.5px] text-[var(--text-secondary)] marker:text-[var(--accent)]">
-                                        {children}
-                                      </ul>
-                                    );
-                                  },
-                                  ol({ children }) {
-                                    return (
-                                      <ol className="my-2.5 pl-5 list-decimal space-y-1.5 text-[13.5px] text-[var(--text-secondary)] marker:text-[var(--accent)] marker:font-semibold">
-                                        {children}
-                                      </ol>
-                                    );
-                                  },
-                                  li({ children }) {
-                                    return <li className="leading-relaxed pl-0.5">{children}</li>;
-                                  },
-                                  strong({ children }) {
-                                    return <strong className="font-semibold text-white">{children}</strong>;
-                                  },
-                                  blockquote({ children }) {
-                                    return (
-                                      <blockquote className="my-3 pl-3.5 border-l-2 border-[var(--accent)] bg-[var(--surface-hover)]/70 py-2 px-3 rounded-r-[var(--radius-sm)] text-[13px] text-[var(--text-secondary)] italic">
-                                        {children}
-                                      </blockquote>
-                                    );
-                                  },
-                                  hr() {
-                                    return <hr className="my-3.5 border-[var(--border)]" />;
-                                  },
-                                  table({ children }) {
-                                    return (
-                                      <div className="my-3 overflow-x-auto rounded-[var(--radius-sm)] border border-[var(--border)]">
-                                        <table className="w-full text-left text-xs border-collapse">
-                                          {children}
-                                        </table>
-                                      </div>
-                                    );
-                                  },
-                                  th({ children }) {
-                                    return (
-                                      <th className="p-2 border-b border-[var(--border)] bg-[var(--surface-hover)] font-semibold text-[var(--text-primary)]">
-                                        {children}
-                                      </th>
-                                    );
-                                  },
-                                  td({ children }) {
-                                    return (
-                                      <td className="p-2 border-b border-[var(--border)] text-[var(--text-secondary)]">
-                                        {children}
-                                      </td>
-                                    );
-                                  },
-                                  code({ node, inline, className, children, ...props }: any) {
-                                    const match = /language-(\w+)/.exec(className || "");
-                                    const codeString = String(children).replace(/\n$/, "");
-                                    if (!inline && (match || codeString.includes("\n"))) {
-                                      return (
-                                        <CodeBlock
-                                          language={match ? match[1] : "code"}
-                                          code={codeString}
-                                        />
-                                      );
-                                    }
-                                    return (
-                                      <code
-                                        className="px-1.5 py-0.5 rounded-[var(--radius-sm)] bg-[var(--surface-hover)] text-[var(--accent)] font-mono text-[12px] border border-[var(--border)]"
-                                        {...props}
-                                      >
-                                        {children}
-                                      </code>
-                                    );
-                                  },
-                                }}
-                              >
-                                {m.content}
-                              </ReactMarkdown>
+                              <RichContentRenderer
+                                content={m.content}
+                                isStreaming={Boolean(m.streaming)}
+                              />
                             ) : m.streaming ? (
                               <span className="text-[var(--text-muted)] flex items-center gap-2 italic py-0.5">
                                 <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" />

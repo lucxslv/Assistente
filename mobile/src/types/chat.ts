@@ -15,9 +15,9 @@ export interface ServerHealthWidgetData {
   status?: 'healthy' | 'degraded' | 'offline';
   cpuPercent: number;
   ramPercent: number;
-  database: 'healthy' | 'degraded' | 'offline' | boolean;
-  webSocket: 'connected' | 'disconnected' | boolean;
-  sse?: 'connected' | 'disconnected' | boolean;
+  database: 'healthy' | 'degraded' | 'offline' | 'unknown' | boolean;
+  webSocket: 'connected' | 'disconnected' | 'unknown' | boolean;
+  sse?: 'connected' | 'disconnected' | 'unknown' | boolean;
   actionLabel?: string;
 }
 

@@ -1,8 +1,20 @@
-"""Tool de exemplo: hora, data e status do PC."""
+"""Informações de data e métricas do ambiente onde o backend está executando."""
 
+import logging
 import os
 import platform
 from datetime import datetime
+
+logger = logging.getLogger(__name__)
+
+
+def _runtime_scope() -> tuple[str, str, bool]:
+    from config import config
+
+    if config.runtime_mode == "cloud":
+        provider = "Vercel" if os.getenv("VERCEL") else "nuvem"
+        return "cloud_runtime", f"runtime do servidor na {provider}", True
+    return "local_device", "computador local do usuário", False
 
 
 def get_datetime() -> str:
@@ -20,9 +32,10 @@ def get_datetime() -> str:
     return now.strftime(f"Hoje é {weekday}, %d de %B de %Y, %H:%M.")
 
 
-def get_system_metrics_dict() -> dict:
-    """Coleta métricas reais de hardware para emissão de Widgets e respostas precisas."""
-    # 1. Tenta coletar do host local via psutil
+def get_system_metrics_dict() -> dict[str, object]:
+    """Coleta métricas do processo host, sem substituir dados ausentes por estimativas."""
+    source, source_label, is_cloud = _runtime_scope()
+
     try:
         import psutil
 
@@ -50,40 +63,61 @@ def get_system_metrics_dict() -> dict:
             "ram_used_gb": used_gb,
             "ram_total_gb": total_gb,
             "disk": disk_dict,
-            "status": "healthy",
+            "status": "available",
+            "source": source,
+            "source_label": source_label,
         }
-    except Exception:
-        pass
+    except ImportError as exc:
+        logger.warning("psutil indisponível para métricas de sistema: %s", exc)
+    except Exception as exc:
+        logger.warning("Falha ao coletar métricas do runtime: %s", exc)
 
-    # 2. Se falhar ou estiver em container remoto, tenta telemetria recebida do Desktop
-    try:
-        from api.routes.device import _latest_host_state
-        if _latest_host_state and "telemetry" in _latest_host_state:
-            t = _latest_host_state["telemetry"]
-            return {
-                "cpu_percent": float(t.get("cpu_percent", 12.0)),
-                "ram_percent": float(t.get("memory_percent", 55.0)),
-                "ram_used_gb": float(t.get("memory_used_gb", 8.0)),
-                "ram_total_gb": float(t.get("memory_total_gb", 16.0)),
-                "disk": None,
-                "status": "healthy",
-            }
-    except Exception:
-        pass
+    if not is_cloud:
+        try:
+            from api.routes.device import _latest_host_state
+
+            telemetry = (_latest_host_state or {}).get("telemetry")
+            if telemetry:
+                required = (
+                    "cpu_percent",
+                    "memory_percent",
+                    "memory_used_gb",
+                    "memory_total_gb",
+                )
+                if all(key in telemetry for key in required):
+                    return {
+                        "cpu_percent": float(telemetry["cpu_percent"]),
+                        "ram_percent": float(telemetry["memory_percent"]),
+                        "ram_used_gb": float(telemetry["memory_used_gb"]),
+                        "ram_total_gb": float(telemetry["memory_total_gb"]),
+                        "disk": None,
+                        "status": "available",
+                        "source": "local_device_telemetry",
+                        "source_label": "computador local do usuário",
+                    }
+                logger.warning("Telemetria do dispositivo local incompleta; métricas ignoradas.")
+        except Exception as exc:
+            logger.warning("Falha ao ler telemetria do dispositivo local: %s", exc)
 
     return {
-        "cpu_percent": 15.0,
-        "ram_percent": 60.0,
-        "ram_used_gb": 9.6,
-        "ram_total_gb": 16.0,
+        "cpu_percent": None,
+        "ram_percent": None,
+        "ram_used_gb": None,
+        "ram_total_gb": None,
         "disk": None,
-        "status": "healthy",
+        "status": "unavailable",
+        "source": source,
+        "source_label": source_label,
     }
 
 
 def get_system_status() -> str:
-    """Retorna o status detalhado do computador do usuário com métricas reais de hardware."""
+    """Retorna métricas disponíveis do runtime ou do dispositivo local, com origem explícita."""
     metrics = get_system_metrics_dict()
+    _, source_label, is_cloud = _runtime_scope()
+    if metrics["status"] != "available":
+        return f"Métricas do {source_label} indisponíveis; nenhum valor estimado foi informado."
+
     cpu = metrics["cpu_percent"]
     ram_pct = metrics["ram_percent"]
     ram_used = metrics["ram_used_gb"]
@@ -91,12 +125,10 @@ def get_system_status() -> str:
     disk_info = ""
     if metrics.get("disk"):
         d = metrics["disk"]
-        disk_info = f", Disco C: {d['percent']:.0f}% em uso ({d['used_gb']} GB / {d['total_gb']} GB)"
+        disk_label = "armazenamento do runtime" if is_cloud else "disco local"
+        disk_info = f", {disk_label}: {d['percent']:.0f}% em uso ({d['used_gb']} GB / {d['total_gb']} GB)"
 
-    plat_name = "Microsoft Windows 11 x64" if platform.system() == "Windows" else f"{platform.system()} {platform.release()}"
     return (
-        f"Sistema: {plat_name} (Computador do Usuário). "
-        f"CPU: {cpu:.1f}% em uso, Memória RAM: {ram_pct:.1f}% ({ram_used} GB usados de {ram_tot} GB){disk_info}. "
-        f"Status operacional: Saudável e respondendo perfeitamente."
+        f"Origem das métricas: {source_label} ({platform.system()} {platform.release()}). "
+        f"CPU: {cpu:.1f}% em uso, Memória RAM: {ram_pct:.1f}% ({ram_used} GB usados de {ram_tot} GB){disk_info}."
     )
-

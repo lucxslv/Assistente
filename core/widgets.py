@@ -22,8 +22,16 @@ def build_server_health_widget_payload(
 ) -> Dict[str, Any]:
     """Gera payload versionado do ServerHealthWidget com fallback textual determinístico."""
     w_id = widget_id or f"w_{uuid.uuid4().hex[:8]}"
-    db_status = "saudável" if database in (True, "healthy") else str(database)
-    ws_status = "conectado" if websocket in (True, "connected") else str(websocket)
+    db_status = (
+        "saudável" if database in (True, "healthy")
+        else "não verificado" if database == "unknown"
+        else str(database)
+    )
+    ws_status = (
+        "conectado" if websocket in (True, "connected")
+        else "não verificado" if websocket == "unknown"
+        else str(websocket)
+    )
 
     fallback = (
         f"🖥️ **{title}**: CPU: {cpu_percent:.1f}% | RAM: {ram_percent:.1f}% | "

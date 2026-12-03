@@ -285,7 +285,11 @@ class ToolRegistry:
         self.register(
             name="get_system_status",
             handler=system_info.get_system_status,
-            description="Retorna informações básicas do sistema (CPU, memória, disco).",
+            description=(
+                "Retorna métricas do ambiente onde o backend executa: runtime da Vercel "
+                "na nuvem ou computador local no modo dispositivo. Não representa o PC do usuário "
+                "quando o backend está na nuvem."
+            ),
         )
         self.register(
             name="control_device",

@@ -26,6 +26,22 @@ def test_server_health_widget_has_deterministic_fallback():
     assert "saudável" in fb or "healthy" in fb
 
 
+def test_unmeasured_services_are_not_reported_as_healthy():
+    payload = build_server_health_widget_payload(
+        cpu_percent=42.5,
+        ram_percent=68.0,
+        database="unknown",
+        websocket="unknown",
+        sse="unknown",
+        title="Desempenho do runtime do servidor na Vercel",
+    )
+
+    assert "runtime do servidor na Vercel" in payload["fallbackText"]
+    assert "Banco: não verificado" in payload["fallbackText"]
+    assert "WebSocket: não verificado" in payload["fallbackText"]
+    assert "Banco: saudável" not in payload["fallbackText"]
+
+
 def test_storage_widget_has_deterministic_fallback():
     """Garante que o widget de storage gera fallback textual coerente."""
     payload = build_storage_widget_payload(

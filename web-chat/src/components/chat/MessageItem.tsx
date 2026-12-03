@@ -319,7 +319,10 @@ export const MessageItem: React.FC<MessageItemProps> = ({
             </div>
           ) : message.content ? (
             <div className="min-w-0 max-w-full overflow-hidden break-words">
-              <MarkdownRenderer content={message.content} />
+              <MarkdownRenderer
+                content={message.content}
+                isStreaming={Boolean(message.isStreaming)}
+              />
               {message.isStreaming && (
                 <span className="inline-block w-1.5 h-4 ml-1 bg-primary animate-pulse align-middle" />
               )}
