@@ -35,6 +35,8 @@ export interface StreamEvent {
     | 'tool_end'
     | 'status'
     | 'reset_and_fallback'
+    | 'permission_request'
+    | 'permission_resolved'
     | 'client_tool_request';
   data?: {
     token?: string;

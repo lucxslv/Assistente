@@ -312,11 +312,9 @@ async def _store_assistant_message(
 
 
 def _extract_ip(req: Request) -> str:
-    """Extrai o IP real do cliente mesmo através de proxies e CDN da Vercel."""
-    forwarded = req.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return req.client.host if req.client else "127.0.0.1"
+    """Extrai o IP real do cliente (mesma regra anti-spoofing do rate limiter)."""
+    from api.security.rate_limiter import extract_client_ip
+    return extract_client_ip(req)
 
 
 # ================= Endpoints =================

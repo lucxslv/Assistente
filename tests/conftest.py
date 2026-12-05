@@ -7,6 +7,10 @@ import tempfile
 from pathlib import Path
 import pytest
 
+# Dados de execução (ex.: lições do agente) vão para uma pasta temporária durante os testes,
+# nunca para ~/.charlie nem para o repositório. Precisa vir antes dos imports do runtime.
+os.environ.setdefault("CHARLIE_DATA_DIR", tempfile.mkdtemp(prefix="charlie_test_data_"))
+
 from brain.agent.runtime import AgentRuntime
 from brain.agent.governance import permission_gate
 from tests.torture.framework import global_safety_monitor

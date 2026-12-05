@@ -33,6 +33,23 @@ export interface ToolExecutionCard {
   result?: unknown;
   status: 'executing' | 'completed' | 'error';
   durationMs?: number;
+  permission?: ToolPermission;
+}
+
+/** Aprovação exigida pelo backend antes de ferramentas de risco alto (shell, processos, energia). */
+export interface ToolPermission {
+  id: string;
+  riskLevel: string;
+  description?: string;
+  state: 'pending' | 'approved' | 'denied';
+}
+
+export interface PermissionRequestData {
+  permissionId: string;
+  callId?: string;
+  name: string;
+  riskLevel: string;
+  description?: string;
 }
 
 export interface Message {
@@ -96,6 +113,8 @@ export interface StreamEvent {
     | 'ping'
     | 'pong'
     | 'reset_and_fallback'
+    | 'permission_request'
+    | 'permission_resolved'
     | 'status'
     | 'client_tool_request';
   data?: StreamEventData;

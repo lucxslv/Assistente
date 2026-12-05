@@ -25,6 +25,14 @@ from api.security.rate_limiter import (
 )
 
 
+ADMIN_TEST_EMAIL = "admin@charlie.test"
+
+
+@pytest.fixture(autouse=True)
+def admin_email_env(monkeypatch):
+    monkeypatch.setenv("ADMIN_EMAIL", ADMIN_TEST_EMAIL)
+
+
 @pytest.fixture(autouse=True)
 def clean_audit_state():
     clear_memory_audit_logs()
@@ -48,7 +56,7 @@ def _admin_headers() -> dict:
     token = "test_m6_admin_token"
     _token_cache.set(token, {
         "id": "00000000-0000-4000-8000-000000000001",
-        "email": "lucassilvacosta060@gmail.com",
+        "email": ADMIN_TEST_EMAIL,
         "name": "Lucas Admin",
     })
     return {"Authorization": f"Bearer {token}"}

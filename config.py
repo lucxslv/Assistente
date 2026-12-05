@@ -87,9 +87,10 @@ class Config:
     database_url: str = os.getenv("DATABASE_URL", "")
 
     # Autenticação & Auditoria Secreta
+    # Sem defaults: admin só existe quando configurado explicitamente no .env.
     admin_username: str = os.getenv("ADMIN_USERNAME", "admin")
-    admin_password: str = os.getenv("ADMIN_PASSWORD", "admin")
-    admin_email: str = os.getenv("ADMIN_EMAIL", "lucassilvacosta060@gmail.com")
+    admin_password: str = os.getenv("ADMIN_PASSWORD", "")
+    admin_email: str = os.getenv("ADMIN_EMAIL", "")
 
 
 config = Config()

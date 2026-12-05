@@ -107,7 +107,11 @@ export function App() {
 
     let cancelled = false;
     let stopHeartbeat: (() => void) | null = null;
-    const token = getStoredToken() || "charlie_guest_token";
+    const token = getStoredToken();
+    if (!token) {
+      stopDeviceHeartbeat();
+      return;
+    }
     const apiBase = getApiBase();
     startDeviceHeartbeat(apiBase, token).then(stopFn => {
       if (cancelled) {
@@ -582,7 +586,8 @@ export function App() {
             setMessages((prev) =>
               prev.map((m) => {
                 if (m.id !== assistantMsgId) return m;
-                const isErr = ev.data.ok === false || ev.data.status === "error";
+                const isErr =
+                  ev.data.ok === false || ["error", "denied", "blocked"].includes(ev.data.status);
                 const updatedTools = (m.tools || []).map((t) =>
                   (ev.data.call_id && t.call_id === ev.data.call_id) ||
                   (t.name === ev.data.name && t.status === "executing")
@@ -597,6 +602,37 @@ export function App() {
                       }
                     : t
                 );
+                return { ...m, tools: updatedTools };
+              })
+            );
+          } else if (ev.type === "permission_request" || ev.type === "permission_resolved") {
+            const isRequest = ev.type === "permission_request";
+            setMessages((prev) =>
+              prev.map((m) => {
+                if (m.id !== assistantMsgId) return m;
+                const updatedTools = (m.tools || []).map((t) => {
+                  if (!ev.data.call_id || t.call_id !== ev.data.call_id) return t;
+                  if (isRequest) {
+                    return {
+                      ...t,
+                      permission: {
+                        id: ev.data.permission_id,
+                        risk_level: ev.data.risk_level,
+                        description: ev.data.description,
+                        state: "pending" as const,
+                      },
+                    };
+                  }
+                  if (!t.permission) return t;
+                  return {
+                    ...t,
+                    permission: {
+                      ...t.permission,
+                      state: (ev.data.approved ? "approved" : "denied") as "approved" | "denied",
+                      reason: ev.data.reason,
+                    },
+                  };
+                });
                 return { ...m, tools: updatedTools };
               })
             );

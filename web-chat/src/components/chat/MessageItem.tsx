@@ -23,6 +23,7 @@ import { MarkdownRenderer } from './MarkdownRenderer';
 import { formatTimeOrDate, formatBytes } from '../../utils/formatters';
 import { hapticFeedback } from '../../utils/haptics';
 import { mediaDb } from '../../services/mediaDb';
+import { api } from '../../services/api';
 
 const FRIENDLY_TOOL_NAMES: Record<string, string> = {
   search_web: 'Pesquisa na Web',
@@ -109,8 +110,59 @@ const AttachmentCard: React.FC<{ att: FileAttachment }> = ({ att }) => {
   );
 };
 
+// Pedido de aprovação para ferramentas de risco alto (o backend aguarda esta decisão)
+const ToolPermissionPrompt: React.FC<{ tool: ToolExecutionCard }> = ({ tool }) => {
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const permission = tool.permission;
+  if (!permission || permission.state !== 'pending') return null;
+
+  const decide = async (approved: boolean) => {
+    setSending(true);
+    setError(null);
+    try {
+      await api.post(`/agent/permissions/${encodeURIComponent(permission.id)}/resolve`, { approved });
+    } catch (e: unknown) {
+      setError((e as Error)?.message || 'Falha ao registrar a decisão.');
+      setSending(false);
+    }
+  };
+
+  const command = tool.args?.command ?? tool.args?.cmd;
+  return (
+    <div className="mt-2 pt-2 border-t border-amber-500/20 space-y-2">
+      <div className="text-amber-300 font-medium">
+        {permission.description || 'O Charlie quer executar uma ação de risco.'}
+      </div>
+      <pre className="p-2 rounded-lg bg-black/35 text-[11px] font-mono text-[#D1D5DB] whitespace-pre-wrap break-all">
+        {command !== undefined ? String(command) : JSON.stringify(tool.args || {}, null, 2)}
+      </pre>
+      {error && <div className="text-red-400">{error}</div>}
+      <div className="flex gap-2">
+        <button
+          type="button"
+          disabled={sending}
+          onClick={() => decide(true)}
+          className="px-3 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 disabled:opacity-50 cursor-pointer"
+        >
+          Permitir
+        </button>
+        <button
+          type="button"
+          disabled={sending}
+          onClick={() => decide(false)}
+          className="px-3 py-1 rounded-lg bg-red-500/10 text-red-300 border border-red-500/30 disabled:opacity-50 cursor-pointer"
+        >
+          Negar
+        </button>
+      </div>
+    </div>
+  );
+};
+
 const ToolExecutionCardItem: React.FC<{ tool: ToolExecutionCard }> = ({ tool }) => {
   const [expanded, setExpanded] = useState(false);
+  const awaitingApproval = tool.permission?.state === 'pending';
   const label =
     tool.friendlyName || FRIENDLY_TOOL_NAMES[tool.name] || `Ferramenta: ${tool.name}`;
 
@@ -128,8 +180,12 @@ const ToolExecutionCardItem: React.FC<{ tool: ToolExecutionCard }> = ({ tool }) 
           <Wrench className="w-3 h-3 text-[#9CA3AF] flex-shrink-0" />
           <span className="font-medium text-[#E5E7EB] truncate">{label}</span>
           <span className="text-[10px] font-mono text-[#6B7280]">
-            {tool.status === 'executing'
+            {awaitingApproval
+              ? 'aguardando aprovação'
+              : tool.status === 'executing'
               ? 'executando...'
+              : tool.permission?.state === 'denied'
+              ? 'negado'
               : tool.status === 'error'
               ? 'falhou'
               : 'concluído'}
@@ -147,6 +203,8 @@ const ToolExecutionCardItem: React.FC<{ tool: ToolExecutionCard }> = ({ tool }) 
           </button>
         )}
       </div>
+
+      <ToolPermissionPrompt tool={tool} />
 
       {expanded && (
         <div className="mt-2 pt-2 border-t border-white/[0.06] space-y-1.5 text-[11px] font-mono text-[#9CA3AF] overflow-x-auto">

@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { Message, MessageAttachment, ToolCallInfo, AgentArtifact } from "../types";
 import { invoke } from "@tauri-apps/api/core";
+import { resolveChatPermission } from "../services/api";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { WidgetRegistry } from "./widgets/WidgetRegistry";
 import { RichContentRenderer } from "../../../shared/src/rich-content/RichContentRenderer";
@@ -52,9 +53,66 @@ interface ChatAreaProps {
   onOpenMobilePair?: () => void;
 }
 
+// Pedido de aprovação para ferramentas de risco alto (o backend aguarda esta decisão)
+const ToolPermissionPrompt: React.FC<{ tool: ToolCallInfo }> = ({ tool }) => {
+  const permission = tool.permission;
+  const [localState, setLocalState] = useState<"idle" | "sending">("idle");
+  const [error, setError] = useState<string | null>(null);
+  if (!permission || permission.state !== "pending") return null;
+
+  const decide = async (approved: boolean) => {
+    setLocalState("sending");
+    setError(null);
+    try {
+      await resolveChatPermission(permission.id, approved);
+    } catch (e: any) {
+      setError(e?.message || "Falha ao registrar a decisão.");
+      setLocalState("idle");
+    }
+  };
+
+  const command = tool.args?.command ?? tool.args?.cmd;
+  return (
+    <div className="px-3 py-2.5 border-t border-amber-500/20 bg-amber-500/[0.06] text-[11.5px] space-y-2 select-text">
+      <div className="text-amber-300 font-medium">
+        {permission.description || "O Charlie quer executar uma ação de risco."}
+      </div>
+      {command ? (
+        <pre className="p-2 rounded bg-[var(--surface)] text-[var(--text-secondary)] font-mono text-[11px] whitespace-pre-wrap break-all">
+          {String(command)}
+        </pre>
+      ) : tool.args && Object.keys(tool.args).length > 0 ? (
+        <pre className="p-2 rounded bg-[var(--surface)] text-[var(--text-secondary)] font-mono text-[11px] whitespace-pre-wrap break-all">
+          {JSON.stringify(tool.args, null, 2)}
+        </pre>
+      ) : null}
+      {error && <div className="text-rose-400">{error}</div>}
+      <div className="flex gap-2">
+        <button
+          type="button"
+          disabled={localState === "sending"}
+          onClick={() => decide(true)}
+          className="px-3 py-1 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 disabled:opacity-50"
+        >
+          Permitir
+        </button>
+        <button
+          type="button"
+          disabled={localState === "sending"}
+          onClick={() => decide(false)}
+          className="px-3 py-1 rounded-md bg-rose-500/10 text-rose-300 border border-rose-500/30 hover:bg-rose-500/20 disabled:opacity-50"
+        >
+          Negar
+        </button>
+      </div>
+    </div>
+  );
+};
+
 // ReAct Tool Call Mini-Card interativo com sanfona/accordion expansível
 const ToolExecutionBadge: React.FC<{ tool: ToolCallInfo }> = ({ tool }) => {
   const [isExpanded, setIsExpanded] = useState(false);
+  const awaitingApproval = tool.permission?.state === "pending";
   const isExecuting = tool.status === "executing";
   const isError = tool.status === "error";
 
@@ -119,7 +177,15 @@ const ToolExecutionBadge: React.FC<{ tool: ToolCallInfo }> = ({ tool }) => {
                 : "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
             }`}
           >
-            {isExecuting ? "Executando..." : isError ? "Falha" : "Concluído"}
+            {awaitingApproval
+              ? "Aguardando aprovação"
+              : isExecuting
+              ? "Executando..."
+              : tool.permission?.state === "denied"
+              ? "Negado"
+              : isError
+              ? "Falha"
+              : "Concluído"}
           </span>
         </div>
         <div className="text-[var(--text-muted)] shrink-0">
@@ -130,6 +196,8 @@ const ToolExecutionBadge: React.FC<{ tool: ToolCallInfo }> = ({ tool }) => {
           )}
         </div>
       </button>
+
+      <ToolPermissionPrompt tool={tool} />
 
       {isExpanded && (
         <div className="p-3 border-t border-[var(--border)] bg-[#0A0B0E] text-[11px] font-mono space-y-2 select-text overflow-x-auto">

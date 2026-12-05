@@ -84,8 +84,11 @@ class PermissionGate:
         # HIGH / CRITICAL: execução de comandos de terminal, processos em background, energia
         "execute_command": RiskLevel.HIGH,
         "execute_system_command": RiskLevel.HIGH,
+        "run_command": RiskLevel.HIGH,
+        "call_mcp_tool": RiskLevel.HIGH,
         "start_background_process": RiskLevel.HIGH,
         "kill_background_process": RiskLevel.HIGH,
+        "system_power_action": RiskLevel.CRITICAL,
         "system_power_action_native": RiskLevel.CRITICAL,
         "lock_workstation": RiskLevel.MEDIUM,
         "minimize_all_windows": RiskLevel.LOW,
@@ -108,7 +111,7 @@ class PermissionGate:
         base_risk = self.TOOL_RISK_MAP.get(tool, RiskLevel.MEDIUM)
 
         # Se for comando de terminal, verifica padrões de alto risco
-        if tool in ("execute_command", "execute_system_command"):
+        if tool in ("execute_command", "execute_system_command", "run_command"):
             cmd = str(arguments.get("command", "")).lower()
             if any(pattern in cmd for pattern in self.CRITICAL_COMMAND_PATTERNS):
                 return RiskLevel.CRITICAL

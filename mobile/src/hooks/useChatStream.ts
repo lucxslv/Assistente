@@ -1,10 +1,39 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert } from 'react-native';
 import { getApiUrl } from '@/src/lib/config';
+import { api } from '@/src/services/api';
 import { chatService } from '@/src/services/chat';
 import { ChatMessage, StreamEvent } from '@/src/types/api';
 import { parseAssistantPayload } from '@/src/types/chat';
 
 const genId = () => `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+
+/** Ferramentas de risco alto (shell, processos, energia) só rodam após o dono aprovar. */
+function promptToolPermission(data: Record<string, unknown> | undefined) {
+  const permissionId = String(data?.permission_id ?? '');
+  if (!permissionId) return;
+  const args = (data?.args as Record<string, unknown> | undefined) ?? {};
+  const command = args.command ?? args.cmd;
+  const detail = command !== undefined ? String(command) : JSON.stringify(args);
+  const resolve = (approved: boolean) => {
+    api
+      .post(`/agent/permissions/${encodeURIComponent(permissionId)}/resolve`, { approved })
+      .catch((err: unknown) =>
+        Alert.alert('Não foi possível registrar a decisão', (err as Error)?.message ?? 'Tente novamente.')
+      );
+  };
+  Alert.alert(
+    'Aprovar ação do Charlie?',
+    `${String(data?.description ?? 'O Charlie quer executar uma ação de risco.')}
+
+${detail}`,
+    [
+      { text: 'Negar', style: 'destructive', onPress: () => resolve(false) },
+      { text: 'Permitir', onPress: () => resolve(true) },
+    ],
+    { cancelable: false }
+  );
+}
 
 export function useChatStream(threadId: string | null) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -76,6 +105,12 @@ export function useChatStream(threadId: string | null) {
 
       if (event.type === 'tool_end') {
         setActiveTool(null);
+      }
+
+      if (event.type === 'permission_request') {
+        stopThinkingTimer();
+        setActiveTool('aguardando sua aprovação');
+        promptToolPermission(event.data);
       }
 
       if (event.type === 'client_tool_request') {

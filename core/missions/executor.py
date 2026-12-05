@@ -310,7 +310,7 @@ async def start_mission(
     
     # Cria plano via Planner
     planner = AgentPlanner()
-    graph = await planner.create_plan(goal)
+    graph = await planner.create_plan(goal, user_id=user_id)
     graph_json = graph.to_json()
     
     # Atualiza sessão com plano

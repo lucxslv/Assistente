@@ -37,6 +37,8 @@ _test_max_steps_per_turn: Optional[int] = None
 LLM_FIRST_CHUNK_TIMEOUT_SECONDS = 12.0
 LLM_STREAM_STALL_TIMEOUT_SECONDS = 30.0
 LLM_CYCLE_TIMEOUT_SECONDS = 45.0
+# Tempo para o usuário aprovar uma ferramenta de risco alto no chat antes de negar automaticamente.
+CHAT_PERMISSION_TIMEOUT_SECONDS = 120.0
 _test_llm_stream_timeout: Optional[float] = None
 _test_llm_cycle_timeout: Optional[float] = None
 
@@ -728,6 +730,67 @@ class AssistantPipeline:
                 scope_enum = self.tools.get_scope(call.name)
                 friendly_label = self.tools.get_friendly_name(call.name) if hasattr(self.tools, "get_friendly_name") else call.name
                 c_id = call.id or f"call_{uuid.uuid4().hex[:8]}"
+
+                # Ferramentas de risco alto/crítico (shell, processos, energia, MCP)
+                # exigem aprovação explícita do dono da conta também no chat —
+                # o modelo pode ter sido induzido por conteúdo externo (web, arquivos).
+                from brain.agent.governance import permission_gate
+                risk = permission_gate.assess_risk(call.name, call.arguments or {})
+                if permission_gate.needs_approval(risk):
+                    perm_id = f"perm_{uuid.uuid4().hex[:8]}"
+                    perm_description = f"O Charlie quer executar '{friendly_label}' (risco {risk.value.upper()})."
+                    yield StreamEvent(
+                        type="permission_request",
+                        data={
+                            "permission_id": perm_id,
+                            "call_id": c_id,
+                            "name": call.name,
+                            "friendly_name": friendly_label,
+                            "args": call.arguments,
+                            "risk_level": risk.value,
+                            "description": perm_description,
+                        },
+                    )
+                    perm_task = asyncio.create_task(
+                        permission_gate.request_permission(
+                            task_id=request_id or c_id,
+                            tool=call.name,
+                            arguments=call.arguments or {},
+                            description=perm_description,
+                            timeout_seconds=CHAT_PERMISSION_TIMEOUT_SECONDS,
+                            permission_id=perm_id,
+                            user_id=str(uid) if uid else None,
+                        )
+                    )
+                    # Se o usuário cancelar o turno, a espera pela aprovação termina junto.
+                    while not perm_task.done():
+                        await asyncio.wait({perm_task}, timeout=0.5)
+                        if not perm_task.done() and _is_cancelled():
+                            permission_gate.cancel_permission(perm_id, "Turno cancelado pelo usuário.")
+                    approved, perm_reason = perm_task.result()
+                    yield StreamEvent(
+                        type="permission_resolved",
+                        data={"permission_id": perm_id, "call_id": c_id, "approved": approved, "reason": perm_reason},
+                    )
+                    if not approved:
+                        denied_msg = f"Execução de '{call.name}' não autorizada: {perm_reason}"
+                        req_memory.add_tool_result(call.name, denied_msg, tool_call_id=c_id)
+                        steps_this_turn += 1
+                        yield StreamEvent(
+                            type="tool_end",
+                            data={
+                                "name": call.name,
+                                "friendly_name": friendly_label,
+                                "result": denied_msg,
+                                "status": "denied",
+                                "duration_ms": 0,
+                                "error_type": "permission_denied",
+                                "is_recoverable": False,
+                                "scope": scope_enum.value,
+                                "call_id": c_id,
+                            },
+                        )
+                        continue
 
                 # Converte call para ToolCall do contrato
                 tool_call = ToolCall(

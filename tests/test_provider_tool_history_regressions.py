@@ -153,6 +153,8 @@ async def test_pipeline_continues_to_second_tool_with_normalized_history(monkeyp
     """O modelo deve enxergar a primeira chamada e executar a próxima etapa."""
     monkeypatch.setenv("CHARLIE_RUNTIME_MODE", "device")
     monkeypatch.delenv("VERCEL", raising=False)
+    # Este teste cobre o histórico de tools, não a aprovação (coberta em test_security_hardening_regressions).
+    monkeypatch.setenv("CHARLIE_AUTO_APPROVE", "1")
     monkeypatch.setattr("api.db.get_or_init_db_pool", AsyncMock(return_value=None))
 
     transport = MagicMock()

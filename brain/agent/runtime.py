@@ -100,7 +100,7 @@ class AgentRuntime:
 
         # Etapa 1: Parsing e Planejamento Multi-Agente
         self.multi_agent_coordinator.activate_role(AgentRole.PLANNER, current_task="Decomposição analítica da meta")
-        graph = await AgentPlanner.create_plan(goal, project)
+        graph = await AgentPlanner.create_plan(goal, project, user_id=user_id)
         graph.id = session_id
         self.active_graph = graph
 
@@ -419,6 +419,7 @@ class AgentRuntime:
                         root_cause_error=err_cause,
                         successful_correction=f"Ferramenta '{task.tool}' com argumentos validados com sucesso.",
                         tags=[task.tool or "system", "windows", "self_healed"],
+                        user_id=self.working_memory.get_variable("user_id"),
                     )
                 except Exception as ex_err:
                     logger.debug(f"Aviso ao registrar lição aprendida: {ex_err}")
