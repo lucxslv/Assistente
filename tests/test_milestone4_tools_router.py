@@ -67,7 +67,7 @@ def test_router_valid_model_names_and_fallback_chain():
     assert ("gemini", "gemini-3.5-flash-lite") in chain
 
 
-def test_router_routes_multistep_tasks_through_agentic_route_with_reasoning_class_model():
+def test_router_routes_multistep_tasks_through_reasoning_model():
     r = LLMRouter()
 
     decision = r.route(
@@ -75,8 +75,8 @@ def test_router_routes_multistep_tasks_through_agentic_route_with_reasoning_clas
         preferred_provider="gemini",
     )
 
-    assert decision.mode == RouteMode.AGENTIC
-    assert decision.model_name == r.AGENTIC_GEMINI_MODEL == r.REASONING_GEMINI_MODEL
+    assert decision.mode == RouteMode.REASONING
+    assert decision.model_name == r.REASONING_GEMINI_MODEL
 
 
 def test_fallback_chain_has_no_duplicate_candidates():

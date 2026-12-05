@@ -85,6 +85,9 @@ export interface Message {
   tools?: ToolCallInfo[];
   widget?: WidgetPayload;
   thought?: string;
+  /** Modelo que respondeu, e o planejado quando houve fallback (antes era invisível). */
+  model?: string;
+  fallbackFrom?: string | null;
 }
 
 export interface StreamEvent {
@@ -187,6 +190,8 @@ export interface AgentSession {
   startedAt: string;
   updatedAt: string;
   summary?: string;
+  /** Avisos do servidor que mudam o resultado (plano reserva, ambiente com problema). */
+  warnings?: string[];
 }
 
 // ==========================================
@@ -427,6 +432,7 @@ export interface AgentEvent {
     | "agent.resumed"
     | "agent.completed"
     | "agent.failed"
+    | "agent.plan_fallback"
     | "task.created"
     | "task.started"
     | "task.updated"

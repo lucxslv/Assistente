@@ -1,7 +1,7 @@
 """
 Teste de Validação da Capacidade de Programação do Charlie (Coding Agent):
 Valida que, ao receber um pedido para codar uma landing page ou arquivos:
-1. O Router identifica RouteMode.AGENTIC
+1. O Router identifica RouteMode.REASONING
 2. O AgentPlanner decompõe a tarefa com create_folder e write_file para index.html e style.css
 3. O AgentRuntime executa fisicamente as ferramentas no disco Windows do usuário
 4. Os arquivos index.html e style.css existem no disco físico em Documentos\\landing com conteúdo não vazio e semântico.
@@ -34,7 +34,7 @@ async def test_coding_landing_page():
     print(f"\n[1/4] Testando Roteamento da Meta: '{goal}'")
     decision = router.route(goal)
     print(f"  -> Rota detectada: {decision.mode.value} (Modelo: {decision.model_name}, Motivo: {decision.reason})")
-    assert decision.mode == RouteMode.AGENTIC, f"Esperado AGENTIC, obtido {decision.mode}"
+    assert decision.mode == RouteMode.REASONING, f"Esperado REASONING, obtido {decision.mode}"
 
     print("\n[2/4] Testando Decomposição do Grafo (AgentPlanner)...")
     graph = await AgentPlanner.create_plan(goal, project="Barbearia Primus")

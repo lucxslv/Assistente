@@ -76,9 +76,9 @@ def test_acceptance_c_autonomous_agent_dag_execution(temp_workspace: Path):
         router = LLMRouter()
         prompt = "Crie uma pasta chamada teste, coloque um arquivo README nela e escreva 'Olá'."
 
-        # Objetivos multi-etapas usam a rota agêntica e exigem um modelo válido.
+        # Objetivos multi-etapas usam a rota de raciocínio (o ramo AGENTIC foi removido).
         decision = router.route(prompt)
-        assert decision.mode == RouteMode.AGENTIC
+        assert decision.mode == RouteMode.REASONING
 
         rt = AgentRuntime()
         graph = TaskGraph(goal=prompt)

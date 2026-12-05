@@ -136,6 +136,10 @@ class TaskGraph:
         self.nodes: Dict[str, TaskNode] = {}
         self.parsed_goal: Optional[Dict[str, Any]] = None
         self.working_memory_state: Optional[Dict[str, Any]] = None
+        # De onde veio o plano: "llm" ou "deterministic_fallback" (o LLM falhou e um
+        # plano por palavras-chave assumiu). Visível na UI para não mascarar falhas.
+        self.plan_source: str = "unknown"
+        self.plan_fallback_reason: Optional[str] = None
 
     def add_task(self, task: TaskNode) -> None:
         self.nodes[task.id] = task
@@ -295,6 +299,8 @@ class TaskGraph:
             "project": self.project,
             "progress": self.progress_percentage(),
             "parsedGoal": self.parsed_goal,
+            "planSource": self.plan_source,
+            "planFallbackReason": self.plan_fallback_reason,
             "workingMemory": self.working_memory_state,
             "tasks": [task.to_dict() for task in self.nodes.values()],
         }
@@ -308,6 +314,8 @@ class TaskGraph:
         graph = cls(goal=data.get("goal", ""), project=data.get("project", "Charlie"))
         graph.id = data.get("id")
         graph.parsed_goal = data.get("parsedGoal")
+        graph.plan_source = data.get("planSource", "unknown")
+        graph.plan_fallback_reason = data.get("planFallbackReason")
         graph.working_memory_state = data.get("workingMemory")
         for t_dict in data.get("tasks", []):
             graph.add_task(TaskNode.from_dict(t_dict))

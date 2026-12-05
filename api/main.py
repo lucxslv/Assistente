@@ -28,6 +28,21 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.error(f"Aviso: Não foi possível pré-carregar o pipeline no lifespan: {e}")
 
+    # Registra o ambiente efetivo: é o que se compara quando algo roda diferente em outra máquina.
+    try:
+        from core.doctor import environment_summary
+
+        env = environment_summary()
+        logger.info(
+            "Ambiente: fingerprint=%s commit=%s modo=%s provedor=%s modelo=%s fallback=%s",
+            env["fingerprint"], env["commit"], env["mode"], env["provider"], env["model"],
+            env["fallback_chain"] or "nenhum",
+        )
+        for warning in env["warnings"]:
+            logger.warning("Ambiente [%s]: %s", warning["code"], warning["message"])
+    except Exception as e:
+        logger.warning(f"Não foi possível coletar o diagnóstico do ambiente: {e}")
+
     yield
 
     await close_db_pool()

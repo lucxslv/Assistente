@@ -52,6 +52,28 @@ export const LOCAL_API = "http://127.0.0.1:8005/api";
 
 let activeApiBase = LOCAL_API;
 
+/**
+ * Por que o app está falando com o servidor atual. "local_unreachable" é o caso que
+ * antes era silencioso: o motor local não respondeu e o app passou para a nuvem, o que
+ * muda provedor, ferramentas e caminho de execução. A UI mostra um aviso nesse estado.
+ */
+export type ApiTargetReason = "local" | "cloud_selected" | "custom" | "local_unreachable";
+export const API_TARGET_EVENT = "charlie:api-target";
+let apiTargetReason: ApiTargetReason = "local";
+
+function setApiTarget(base: string, reason: ApiTargetReason): void {
+  activeApiBase = base;
+  if (reason === apiTargetReason) return;
+  apiTargetReason = reason;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(API_TARGET_EVENT, { detail: reason }));
+  }
+}
+
+export function getApiTargetReason(): ApiTargetReason {
+  return apiTargetReason;
+}
+
 export function getServerMode(): "local" | "cloud" | "custom" {
   if (typeof window === "undefined") return "local";
   return (localStorage.getItem("charlie_server_mode") as any) || "local";
@@ -64,15 +86,15 @@ export function setServerMode(mode: "local" | "cloud" | "custom", customUrl?: st
     const clean = customUrl.trim().replace(/\/+$/, "");
     const finalUrl = clean.endsWith("/api") ? clean : `${clean}/api`;
     localStorage.setItem("charlie_api_url", finalUrl);
-    activeApiBase = finalUrl;
+    setApiTarget(finalUrl, "custom");
   } else if (mode === "cloud") {
     localStorage.setItem("charlie_server_mode", "cloud");
     localStorage.removeItem("charlie_api_url");
-    activeApiBase = CLOUD_API;
+    setApiTarget(CLOUD_API, "cloud_selected");
   } else {
     localStorage.setItem("charlie_server_mode", "local");
     localStorage.removeItem("charlie_api_url");
-    activeApiBase = LOCAL_API;
+    setApiTarget(LOCAL_API, "local");
   }
 }
 
@@ -83,13 +105,13 @@ export async function detectApiBase(): Promise<string> {
     const custom = typeof window !== "undefined" ? localStorage.getItem("charlie_api_url") : null;
     if (custom && custom.trim()) {
       const clean = custom.trim().replace(/\/+$/, "");
-      activeApiBase = clean.endsWith("/api") ? clean : `${clean}/api`;
+      setApiTarget(clean.endsWith("/api") ? clean : `${clean}/api`, "custom");
       return activeApiBase;
     }
   }
 
   if (mode === "cloud") {
-    activeApiBase = CLOUD_API;
+    setApiTarget(CLOUD_API, "cloud_selected");
     return CLOUD_API;
   }
 
@@ -99,15 +121,15 @@ export async function detectApiBase(): Promise<string> {
       signal: AbortSignal.timeout(1200),
     });
     if (localRes.ok) {
-      activeApiBase = LOCAL_API;
+      setApiTarget(LOCAL_API, "local");
       return LOCAL_API;
     }
   } catch {
     // Backend local indisponível no momento
   }
 
-  // Fallback para a nuvem se local estiver desligado
-  activeApiBase = CLOUD_API;
+  // Fallback para a nuvem se local estiver desligado (sinalizado na UI)
+  setApiTarget(CLOUD_API, "local_unreachable");
   return CLOUD_API;
 }
 
@@ -223,6 +245,7 @@ export async function apiFetch(path: string, options: RequestInit = {}): Promise
   } catch (err: any) {
     // Se falhou no motor local e a rota não for específica de voz do hardware, tenta a nuvem como fallback
     if (currentBase === LOCAL_API && !path.includes("/voice")) {
+      setApiTarget(CLOUD_API, "local_unreachable");
       const fallbackUrl = `${CLOUD_API}${fullPath}`;
       return await fetch(fallbackUrl, options);
     }

@@ -444,6 +444,15 @@ export const AgentEnvironment: React.FC<AgentEnvironmentProps> = ({
                       ? `Pipeline ${session.tasks.filter((t) => t.status === "success").length}/${session.tasks.length} etapas concluídas • ${session.files?.length || 0} arquivos inspecionados`
                       : "Sessão interativa do agente conectada ao workspace local"}
                   </p>
+                  {session.warnings && session.warnings.length > 0 && (
+                    <ul className="mt-1.5 space-y-0.5" role="status">
+                      {session.warnings.map((w) => (
+                        <li key={w} className="text-[11px] text-amber-300/90 leading-snug">
+                          ⚠ {w}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               </div>
             </div>

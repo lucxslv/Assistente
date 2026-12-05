@@ -901,6 +901,14 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                             {m.streaming && m.content && (
                               <span className="inline-block w-1.5 h-3.5 ml-1 bg-[var(--accent)] animate-pulse align-middle rounded-full" />
                             )}
+                            {!isUser && !m.streaming && m.fallbackFrom && (
+                              <div
+                                className="mt-2 text-[11px] text-amber-300/90"
+                                title="O modelo planejado falhou e um modelo de contingência respondeu."
+                              >
+                                ⚠ Respondido por {m.model || "modelo de contingência"} (o {m.fallbackFrom} falhou)
+                              </div>
+                            )}
                             {/* Cartão de Artefato Conectado ao Workspace (apenas para entregas reais) */}
                             {(() => {
                               const cleanArtifacts = (activeArtifacts || []).filter(

@@ -16,11 +16,11 @@ from memory import embeddings
         ("groq", "llama-3.3-70b-versatile"),
     ],
 )
-def test_agentic_route_selects_a_defined_model_for_every_provider(provider, expected_model):
-    """Toda rota AGENTIC deve ter um modelo válido, sem AttributeError no streaming."""
+def test_multistep_goal_uses_reasoning_model_for_every_provider(provider, expected_model):
+    """Metas multi-etapas vão para a rota de raciocínio (o ramo AGENTIC foi removido) com modelo válido."""
     decision = LLMRouter().route("modo agente: crie um projeto", preferred_provider=provider)
 
-    assert decision.mode == RouteMode.AGENTIC
+    assert decision.mode == RouteMode.REASONING
     assert decision.model_name == expected_model
 
 

@@ -953,7 +953,19 @@ class AssistantPipeline:
                 iterations=iterations,
                 completed_call_ids=completed_call_ids,
             )
-        yield StreamEvent(type="done", data={"reply": final_reply, "thread_id": thread_id, "model": self.last_model_used})
+        yield StreamEvent(
+            type="done",
+            data={
+                "reply": final_reply,
+                "thread_id": thread_id,
+                "model": self.last_model_used,
+                "provider": self.last_provider_used,
+                # Sem isto o fallback de modelo era invisível quando acontecia antes do 1º token.
+                # (o motivo bruto do provedor fica só no log/auditoria: pode conter detalhes da conta).
+                "fallback_used": bool(self.last_fallback_used),
+                "fallback_from": route_decision.model_name if self.last_fallback_used else None,
+            },
+        )
 
     async def run_pipeline(
         self,

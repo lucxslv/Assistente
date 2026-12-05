@@ -14,7 +14,6 @@ logger = logging.getLogger("charlie.brain.router")
 class RouteMode(enum.Enum):
     FAST = "fast"
     REASONING = "reasoning"
-    AGENTIC = "agentic"
 
 
 @dataclass
@@ -27,20 +26,17 @@ class RouteDecision:
 
 
 class LLMRouter:
-    """Classifica a complexidade e direciona requisições para a rota ideal (Fast vs. Reasoning vs. Agentic)."""
+    """Classifica a complexidade e direciona requisições para a rota ideal (Fast vs. Reasoning)."""
 
     # Novos modelos Google (2.5 series deprecados, usar 3.x series)
     FAST_GEMINI_MODEL = "gemini-3.5-flash-lite"
     REASONING_GEMINI_MODEL = "gemini-3.5-flash"
-    AGENTIC_GEMINI_MODEL = "gemini-3.5-flash"
 
     FAST_OPENAI_MODEL = "gpt-4o-mini"
     REASONING_OPENAI_MODEL = "gpt-4o"
-    AGENTIC_OPENAI_MODEL = "gpt-4o"
 
     FAST_GROQ_MODEL = "llama-3.3-70b-versatile"
     REASONING_GROQ_MODEL = "llama-3.3-70b-versatile"
-    AGENTIC_GROQ_MODEL = "llama-3.3-70b-versatile"
 
     REASONING_KEYWORDS = [
         "analise", "analisar", "análise profunda", "explique detalhadamente",
@@ -178,7 +174,7 @@ class LLMRouter:
 
         if is_agentic:
             is_complex = True
-            reason = "Objetivo multi-etapas detectado (Agentic Route selecionada)"
+            reason = "Objetivo multi-etapas detectado (Reasoning Route selecionada)"
         else:
             # 1. Indicadores de alta complexidade
             if intent in (IntentCategory.PROGRAMMING, IntentCategory.MATH):
@@ -191,10 +187,10 @@ class LLMRouter:
                 is_complex = True
                 reason = "Prompt extenso ou bloco de código complexo"
 
-        if is_agentic:
-            mode = RouteMode.AGENTIC
-        else:
-            mode = RouteMode.REASONING if is_complex else RouteMode.FAST
+        # Metas multi-etapas usam a rota de raciocínio: o ramo AGENTIC que desviava o
+        # turno do chat para o runtime foi removido por decisão do dono (spec do runtime
+        # agêntico, §8.1-Q2). O chat executa ferramentas no próprio loop.
+        mode = RouteMode.REASONING if is_complex else RouteMode.FAST
 
         # Seleção do modelo baseado no provedor e rota. Toda rota tem modelo
         # definido para todo provedor (evita AttributeError no streaming).
@@ -202,17 +198,14 @@ class LLMRouter:
             "gemini": {
                 RouteMode.FAST: self.FAST_GEMINI_MODEL,
                 RouteMode.REASONING: self.REASONING_GEMINI_MODEL,
-                RouteMode.AGENTIC: self.AGENTIC_GEMINI_MODEL,
             },
             "openai": {
                 RouteMode.FAST: self.FAST_OPENAI_MODEL,
                 RouteMode.REASONING: self.REASONING_OPENAI_MODEL,
-                RouteMode.AGENTIC: self.AGENTIC_OPENAI_MODEL,
             },
             "groq": {
                 RouteMode.FAST: self.FAST_GROQ_MODEL,
                 RouteMode.REASONING: self.REASONING_GROQ_MODEL,
-                RouteMode.AGENTIC: self.AGENTIC_GROQ_MODEL,
             },
         }
         model = models_by_provider.get(provider, {}).get(mode) or config.gemini_model
