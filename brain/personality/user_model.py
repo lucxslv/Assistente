@@ -7,9 +7,8 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 import psycopg
 import os
-from dotenv import load_dotenv
+import config as _config  # noqa: F401  (carrega o .env da raiz do projeto)
 
-load_dotenv()
 from config import config
 from brain.personality.charlie_core import CharlieCore, PersonalityTraits
 
@@ -154,7 +153,9 @@ class UserModelManager:
         self._cache: Dict[str, UserModel] = {}
 
     def _get_connection(self):
-        return psycopg.connect(self.db_url, autocommit=True)
+        from api.db import open_sync_connection
+
+        return open_sync_connection(self.db_url)
 
     def get_user_model(self, user_id: str = "default") -> UserModel:
         """Carrega o modelo do usuário do cache ou do Supabase (cria o padrão caso não exista)."""

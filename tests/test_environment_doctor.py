@@ -182,3 +182,16 @@ async def test_runtime_announces_environment_and_plan_fallback(monkeypatch):
     assert seen["agent.started"]["environment"]["fingerprint"]
     assert seen["agent.plan_fallback"]["reason"] == "sem chave"
     assert "plano reserva" in seen["agent.plan_fallback"]["message"]
+
+
+def test_empty_database_url_fails_fast_instead_of_trying_localhost(monkeypatch):
+    """psycopg.connect("") tentaria localhost:5432 e travaria em máquinas sem Postgres."""
+    import psycopg
+    from api.db import DatabaseNotConfigured, open_sync_connection
+
+    def _should_not_connect(*args, **kwargs):
+        raise AssertionError("não deveria tentar conectar sem DATABASE_URL")
+
+    monkeypatch.setattr(psycopg, "connect", _should_not_connect)
+    with pytest.raises(DatabaseNotConfigured):
+        open_sync_connection("")

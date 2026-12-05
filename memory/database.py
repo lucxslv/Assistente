@@ -9,11 +9,10 @@ import logging
 import os
 from typing import Any, Dict, List, Optional
 import psycopg
-from dotenv import load_dotenv
+import config as _config  # noqa: F401  (carrega o .env da raiz do projeto)
 from memory.embeddings import generate_embedding
 
 logger = logging.getLogger("charlie.memory.db")
-load_dotenv()
 
 
 def _memory_owner_ids(user_id: str, user_email: Optional[str] = None) -> List[str]:
@@ -42,7 +41,9 @@ class MemoryDatabase:
         self.db_url = get_normalized_db_url()
 
     def _get_connection(self):
-        return psycopg.connect(self.db_url, autocommit=True)
+        from api.db import open_sync_connection
+
+        return open_sync_connection(self.db_url)
 
     # ================= Pipeline de Armazenamento, Desduplicação e Reforço =================
 
