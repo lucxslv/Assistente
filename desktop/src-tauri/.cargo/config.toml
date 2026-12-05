@@ -2,5 +2,6 @@
 linker = "C:\\msys64\\mingw64\\bin\\gcc.exe"
 ar = "C:\\msys64\\mingw64\\bin\\ar.exe"
 
-[build]
-target-dir = "C:\\Users\\lucas\\.cargo-target\\charlie-desktop"
+# Sem target-dir fixo: um caminho da máquina de quem desenvolve quebra o build em
+# qualquer outra (o CI procura o instalador em src-tauri/target). Para compilar
+# fora do repositório, defina CARGO_TARGET_DIR no seu ambiente.
