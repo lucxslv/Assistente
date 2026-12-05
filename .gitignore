@@ -54,3 +54,6 @@ mobile/dist/
 worktrees
 worktrees/
 
+
+# Dados de execução do agente (lições aprendidas)
+agent_experience_lessons.json

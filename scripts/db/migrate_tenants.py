@@ -1,6 +1,7 @@
 """Script para sincronizar public.User e migrar dados legados órfãos para o usuário proprietário no Supabase."""
 
 import asyncio
+import os
 import logging
 import uuid
 from api.db import get_or_init_db_pool
@@ -8,8 +9,8 @@ from api.db import get_or_init_db_pool
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("charlie.tenant_migration")
 
-PRIMARY_USER_ID = "5451c1b4-b5f8-4193-a643-bce1b96a901e"
-PRIMARY_EMAIL = "lucassilvacosta060@gmail.com"
+PRIMARY_USER_ID = os.getenv("PRIMARY_USER_ID", "5451c1b4-b5f8-4193-a643-bce1b96a901e")
+PRIMARY_EMAIL = (os.getenv("ADMIN_EMAIL", "").split(",")[0]).strip().lower()
 
 async def main():
     pool = await get_or_init_db_pool()

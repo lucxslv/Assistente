@@ -39,10 +39,6 @@ def is_admin_email(email: Optional[str]) -> bool:
         if user_email in allowed_config:
             return True
 
-    # 3. Fallback de segurança para o desenvolvedor principal
-    if user_email in {"lucassilvacosta060@gmail.com", "lucassilvacosta062@gmail.com"}:
-        return True
-
     return False
 
 

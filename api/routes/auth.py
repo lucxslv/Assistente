@@ -13,7 +13,9 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+import asyncio
 from collections import OrderedDict
+from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from typing import Any, Dict, Optional, Tuple
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
@@ -99,6 +101,21 @@ _in_memory_profiles: Dict[str, Dict[str, Any]] = {}
 _in_memory_reset_tokens: Dict[str, Dict[str, Any]] = {}  # token_hash -> record
 
 
+def _read_json_sync(req: urllib.request.Request, timeout: float) -> Any:
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode())
+
+
+@asynccontextmanager
+async def _fetch_json(req: urllib.request.Request, timeout: float):
+    """Chamada HTTP ao Supabase fora do event loop: urlopen é bloqueante e
+    travaria todas as requisições do servidor enquanto o Supabase responde."""
+    yield await asyncio.to_thread(_read_json_sync, req, timeout)
+
+
+_LEGACY_STATIC_TOKENS = frozenset({"charlie_guest_token", "charlie_local_token", "charlie_admin_local_token"})
+
+
 def _hash_token(raw_token: str) -> str:
     return hashlib.sha256(raw_token.strip().encode("utf-8")).hexdigest()
 
@@ -159,6 +176,107 @@ def _issue_local_session_token(user_info: dict, ttl_seconds: int = 86400 * 7) ->
     _local_issued_sessions[tok] = (now + ttl_seconds, dict(user_info))
     _token_cache.set(tok, dict(user_info))
     return tok
+
+
+async def _issue_session(user_info: dict, ttl_seconds: int = 86400 * 7) -> str:
+    """Emite sessão local e a persiste no banco: em serverless cada requisição pode
+    cair numa instância diferente, então a memória sozinha "desloga" o usuário."""
+    tok = _issue_local_session_token(user_info, ttl_seconds)
+    pool = await get_or_init_db_pool()
+    if pool:
+        try:
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO public.auth_sessions (token_hash, user_id, user_info, expires_at)
+                    VALUES ($1, $2, $3::jsonb, NOW() + make_interval(secs => $4))
+                    ON CONFLICT (token_hash) DO NOTHING;
+                    """,
+                    _hash_token(tok),
+                    str(user_info.get("id") or ""),
+                    json.dumps(user_info, default=str),
+                    float(ttl_seconds),
+                )
+        except Exception as e:
+            logger.warning(f"Aviso ao persistir sessão local: {e}")
+    return tok
+
+
+async def _load_local_session(clean_token: str) -> Optional[dict]:
+    """Resolve uma sessão local: o banco é a fonte da verdade quando disponível
+    (expiração e revogação valem para todas as instâncias); senão, a memória."""
+    pool = await get_or_init_db_pool()
+    if pool:
+        try:
+            async with pool.acquire() as conn:
+                row = await conn.fetchrow(
+                    """
+                    SELECT user_info FROM public.auth_sessions
+                    WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > NOW();
+                    """,
+                    _hash_token(clean_token),
+                )
+            if not row:
+                _local_issued_sessions.pop(clean_token, None)
+                return None
+            info = row["user_info"]
+            return json.loads(info) if isinstance(info, str) else dict(info)
+        except Exception as e:
+            logger.warning(f"Aviso ao consultar sessão local no banco: {e}")
+
+    entry = _local_issued_sessions.get(clean_token)
+    if not entry:
+        return None
+    exp, session_user = entry
+    if time.time() >= exp:
+        _local_issued_sessions.pop(clean_token, None)
+        return None
+    _local_issued_sessions.move_to_end(clean_token)
+    return dict(session_user)
+
+
+async def _is_token_revoked_in_db(clean_token: str) -> bool:
+    pool = await get_or_init_db_pool()
+    if not pool:
+        return False
+    try:
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT 1 FROM public.revoked_tokens WHERE token_hash = $1 AND expires_at > NOW();",
+                _hash_token(clean_token),
+            )
+        return row is not None
+    except Exception as e:
+        # Falha de banco não derruba o login de todos; a revogação em memória continua valendo.
+        logger.warning(f"Aviso ao consultar revogação de token: {e}")
+        return False
+
+
+async def _persist_revocation(raw_token: str, ttl_seconds: int = 86400 * 7) -> None:
+    clean = raw_token.replace("Bearer ", "").strip()
+    if not clean:
+        return
+    pool = await get_or_init_db_pool()
+    if not pool:
+        return
+    th = _hash_token(clean)
+    try:
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """
+                INSERT INTO public.revoked_tokens (token_hash, expires_at)
+                VALUES ($1, NOW() + make_interval(secs => $2))
+                ON CONFLICT (token_hash) DO UPDATE SET expires_at = EXCLUDED.expires_at;
+                """,
+                th,
+                float(ttl_seconds),
+            )
+            await conn.execute(
+                "UPDATE public.auth_sessions SET revoked_at = NOW() WHERE token_hash = $1 AND revoked_at IS NULL;",
+                th,
+            )
+    except Exception as e:
+        logger.warning(f"Aviso ao persistir revogação de token: {e}")
 
 
 class RegisterRequest(BaseModel):
@@ -278,15 +396,29 @@ async def verify_supabase_token(token: str) -> Optional[dict]:
     if not clean_token or _is_token_revoked(clean_token):
         return None
 
+    # Tokens estáticos legados (convidado/local/admin) são públicos no código-fonte
+    # e davam a qualquer cliente da rede a identidade do dono da máquina: sempre rejeitados.
+    if clean_token in _LEGACY_STATIC_TOKENS:
+        logger.warning("Token estático legado rejeitado por política de segurança.")
+        return None
+
+    # Cache curto (60s) por instância; fora dele a revogação é conferida no banco,
+    # que é compartilhado entre instâncias serverless (logout vale em todas).
+    cached_user = _token_cache.get(clean_token)
+    if cached_user:
+        return cached_user
+
+    if await _is_token_revoked_in_db(clean_token):
+        _revoke_token(clean_token)
+        return None
+
     # 1. Sessões emitidas localmente (ex.: redefinição de senha / login local autorizado)
-    if clean_token in _local_issued_sessions:
-        exp, session_user = _local_issued_sessions[clean_token]
-        if time.time() < exp:
-            _local_issued_sessions.move_to_end(clean_token)
+    if clean_token.startswith("charlie_sess_") or clean_token in _local_issued_sessions:
+        session_user = await _load_local_session(clean_token)
+        if session_user:
+            _token_cache.set(clean_token, session_user)
             return dict(session_user)
-        else:
-            _local_issued_sessions.pop(clean_token, None)
-            return None
+        return None
 
     # 2. Validação de credencial de dispositivo móvel pareado
     if clean_token.startswith("charlie_dev_"):
@@ -306,32 +438,6 @@ async def verify_supabase_token(token: str) -> Optional[dict]:
             return dev_user
         return None
 
-    # 3. Modo convidado/local apenas fora de produção e SEM privilégio de administrador
-    is_prod_cloud = bool(os.getenv("VERCEL") or os.getenv("ENV") == "production")
-    if clean_token in ("charlie_guest_token", "charlie_local_token"):
-        if is_prod_cloud and os.getenv("ALLOW_GUEST_TOKEN") != "true":
-            logger.warning("Tentativa de uso de token estático local em ambiente de produção bloqueada.")
-            return None
-        local_user = {
-            "id": "lucas-local",
-            "email": "lucas@charlie.local",
-            "name": "Lucas",
-            "is_admin": False,
-            "role": "guest",
-        }
-        _token_cache.set(clean_token, local_user)
-        return local_user
-
-    # 4. Rejeita explicitamente qualquer token estático legado de admin
-    if clean_token == "charlie_admin_local_token":
-        logger.warning("Token estático legado 'charlie_admin_local_token' rejeitado por política de segurança.")
-        return None
-
-    # 5. Verifica cache LRU em memória com TTL
-    cached_user = _token_cache.get(clean_token)
-    if cached_user:
-        return cached_user
-
     # 6. Se não houver configuração de nuvem do Supabase, não processa tokens remotos
     if not config.supabase_url or not config.supabase_key:
         return None
@@ -347,8 +453,7 @@ async def verify_supabase_token(token: str) -> Optional[dict]:
     )
 
     try:
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            data = json.loads(resp.read().decode())
+        async with _fetch_json(req, timeout=5) as data:
             u_email = data.get("email") or ""
             from api.routes.admin import is_admin_email
             is_adm = (
@@ -575,6 +680,26 @@ async def _upsert_user_profile_record(
     return prof
 
 
+async def _local_profile_email_exists(clean_email: str) -> bool:
+    """Verifica se o e-mail já tem perfil em memória ou no banco (o cache em memória some a cada restart)."""
+    if clean_email in _in_memory_profiles:
+        return True
+    pool = await get_or_init_db_pool()
+    if not pool:
+        return False
+    try:
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT 1 FROM public.user_profiles WHERE LOWER(email) = $1 LIMIT 1;",
+                clean_email,
+            )
+            return row is not None
+    except Exception as e:
+        logger.warning(f"Aviso ao verificar e-mail existente no cadastro: {e}")
+        # Na dúvida, recusa: melhor um falso "já existe" do que duplicar a conta.
+        return True
+
+
 @router.post("/register", response_model=AuthResponse)
 async def register(data: RegisterRequest, request: Request, response: Response):
     """Cria uma nova conta de usuário com rate limiting e proteção contra enumeração."""
@@ -600,19 +725,26 @@ async def register(data: RegisterRequest, request: Request, response: Response):
         )
 
     clean_name = (data.name or "").strip() or clean_email.split("@")[0]
-    pw_hash = _hash_password(data.password)
 
     # Modo sem Supabase configurado: permite registro na autenticação própria local/DB
     if not config.supabase_url or not config.supabase_key:
-        if clean_email in _in_memory_profiles:
+        if await _local_profile_email_exists(clean_email):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Não foi possível concluir o cadastro com os dados informados. Caso já possua conta, faça login ou recupere sua senha.",
             )
-        user_id = str(uuid.uuid4())
+        # Sem Supabase não há verificação de posse do e-mail: um cadastro nunca
+        # pode reivindicar um e-mail administrativo (o admin usa ADMIN_PASSWORD).
         from api.routes.admin import is_admin_email
-        is_adm = is_admin_email(clean_email)
-        role = "admin" if is_adm else "user"
+        if is_admin_email(clean_email):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Não foi possível concluir o cadastro com os dados informados. Caso já possua conta, faça login ou recupere sua senha.",
+            )
+        pw_hash = await asyncio.to_thread(_hash_password, data.password)
+        user_id = str(uuid.uuid4())
+        is_adm = False
+        role = "user"
         prof = await _upsert_user_profile_record(
             user_id=user_id,
             email=clean_email,
@@ -629,7 +761,7 @@ async def register(data: RegisterRequest, request: Request, response: Response):
             "first_name": prof.get("first_name"),
             "last_name": prof.get("last_name"),
         }
-        token = _issue_local_session_token(user_obj)
+        token = await _issue_session(user_obj)
         response.set_cookie(
             key="charlie_session",
             value=token,
@@ -661,8 +793,8 @@ async def register(data: RegisterRequest, request: Request, response: Response):
     )
 
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            signup_res = json.loads(resp.read().decode())
+        async with _fetch_json(req, timeout=10) as signup_res:
+            pass
     except urllib.error.HTTPError as e:
         error_body = e.read().decode()
         logger.warning(f"Erro no cadastro Supabase: HTTP {e.code}")
@@ -715,13 +847,21 @@ async def register(data: RegisterRequest, request: Request, response: Response):
             },
         )
         try:
-            with urllib.request.urlopen(login_req, timeout=10) as login_resp:
-                login_data = json.loads(login_resp.read().decode())
+            async with _fetch_json(login_req, timeout=10) as login_data:
                 token = login_data["access_token"]
                 user_id = login_data.get("user", {}).get("id") or user_id
         except Exception as e:
-            logger.warning(f"Aviso ao autenticar após registro ({type(e).__name__}); emitindo sessão local.")
+            logger.info(f"Cadastro sem sessão imediata ({type(e).__name__}); confirmação de e-mail pendente.")
             token = None
+
+    # Sem access_token o Supabase não confirmou a posse do e-mail. Com confirmação
+    # ativada, ele devolve um usuário ofuscado (id falso) até para e-mails já
+    # cadastrados — nunca emitir sessão local nem gravar perfil nesse caso.
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Enviamos um link de confirmação para o seu e-mail. Confirme o cadastro e depois faça login.",
+        )
 
     if not user_id:
         raise HTTPException(
@@ -733,12 +873,13 @@ async def register(data: RegisterRequest, request: Request, response: Response):
     is_adm = is_admin_email(clean_email)
     role = "admin" if is_adm else "user"
 
+    # A senha fica só no Supabase Auth; password_hash local é reservado à
+    # redefinição de senha (que exige o link enviado ao e-mail).
     prof = await _upsert_user_profile_record(
         user_id=str(user_id),
         email=clean_email,
         display_name=clean_name,
         role=role,
-        password_hash=pw_hash,
     )
 
     user_obj = {
@@ -751,10 +892,7 @@ async def register(data: RegisterRequest, request: Request, response: Response):
         "last_name": prof.get("last_name"),
     }
 
-    if not token:
-        token = _issue_local_session_token(user_obj)
-    else:
-        _token_cache.set(token, user_obj)
+    _token_cache.set(token, user_obj)
 
     response.set_cookie(
         key="charlie_session",
@@ -772,44 +910,12 @@ async def register(data: RegisterRequest, request: Request, response: Response):
     )
 
 
-@router.post("/guest", response_model=AuthResponse)
-async def guest_login(request: Request, response: Response):
-    """Inicia sessão local de convidado (apenas fora de produção, sem privilégio administrativo)."""
-    is_prod_cloud = bool(os.getenv("VERCEL") or os.getenv("ENV") == "production")
-    if is_prod_cloud and os.getenv("ALLOW_GUEST_TOKEN") != "true":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Sessão de convidado desativada no ambiente de produção. Faça login com sua conta.",
-        )
-
-    await rate_limiter.enforce(
-        request=request,
-        scope="auth_guest_ip",
-        max_requests=15,
-        window_seconds=300,
-    )
-
-    token = "charlie_guest_token"
-    local_user = {
-        "id": "lucas-local",
-        "email": "lucas@charlie.local",
-        "name": "Lucas",
-        "is_admin": False,
-        "role": "guest",
-    }
-    _token_cache.set(token, local_user)
-    response.set_cookie(
-        key="charlie_session",
-        value=token,
-        httponly=True,
-        secure=True,
-        samesite="lax",
-        max_age=60 * 60 * 24 * 7,
-        path="/",
-    )
-    return AuthResponse(
-        user=UserResponse(**local_user),
-        token=token,
+@router.post("/guest")
+async def guest_login():
+    """Modo convidado removido: o token estático dava a qualquer cliente a identidade do dono."""
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail="O modo convidado foi desativado. Entre ou crie uma conta.",
     )
 
 
@@ -862,7 +968,7 @@ async def login(data: LoginRequest, request: Request, response: Response):
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Sua conta está suspensa: {local_prof.get('suspended_reason') or 'Contate o suporte.'}",
             )
-        if local_prof.get("password_hash") and _verify_password_hash(data.password, local_prof["password_hash"]):
+        if local_prof.get("password_hash") and await asyncio.to_thread(_verify_password_hash, data.password, local_prof["password_hash"]):
             from api.routes.admin import is_admin_email
             is_adm = is_admin_email(clean_email) or local_prof.get("role") == "admin"
             user_obj = {
@@ -879,7 +985,7 @@ async def login(data: LoginRequest, request: Request, response: Response):
                 "website": local_prof.get("website"),
                 "bio": local_prof.get("bio"),
             }
-            session_token = _issue_local_session_token(user_obj)
+            session_token = await _issue_session(user_obj)
             response.set_cookie(
                 key="charlie_session",
                 value=session_token,
@@ -892,22 +998,23 @@ async def login(data: LoginRequest, request: Request, response: Response):
             return AuthResponse(user=UserResponse(**user_obj), token=session_token)
 
     # 3. Login administrativo local somente se uma senha forte explícita (diferente do default "admin") foi configurada
-    admin_email = (config.admin_email or "").strip().lower()
+    admin_emails = [e.strip() for e in (config.admin_email or "").lower().split(",") if e.strip()]
+    admin_email = admin_emails[0] if admin_emails else ""
     admin_user_name = (config.admin_username or "").strip().lower()
     admin_pass = config.admin_password or ""
     is_strong_admin_pass = bool(admin_pass and admin_pass != "admin" and len(admin_pass) >= 8)
 
-    if is_strong_admin_pass and (clean_email == admin_email or clean_email == admin_user_name):
+    if is_strong_admin_pass and (clean_email in admin_emails or clean_email == admin_user_name):
         if hmac.compare_digest(data.password, admin_pass):
             admin_user_obj = {
                 "id": "admin-lucas",
-                "email": config.admin_email or "lucassilvacosta060@gmail.com",
+                "email": admin_email or admin_user_name,
                 "name": config.admin_username or "Lucas",
                 "is_admin": True,
                 "role": "admin",
             }
             admin_user_obj = await _enrich_user_with_profile(admin_user_obj)
-            local_token = _issue_local_session_token(admin_user_obj)
+            local_token = await _issue_session(admin_user_obj)
             response.set_cookie(
                 key="charlie_session",
                 value=local_token,
@@ -944,8 +1051,7 @@ async def login(data: LoginRequest, request: Request, response: Response):
     )
 
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            res_data = json.loads(resp.read().decode())
+        async with _fetch_json(req, timeout=10) as res_data:
             token = res_data["access_token"]
             user_obj = res_data.get("user", {})
             user_id = str(user_obj.get("id"))
@@ -1031,6 +1137,7 @@ async def logout(request: Request, response: Response, authorization: Optional[s
     token = _extract_request_token(request, authorization)
     if token:
         _revoke_token(token)
+        await _persist_revocation(token)
     response.delete_cookie(key="charlie_session", path="/", secure=True, httponly=True, samesite="lax")
     return {"ok": True, "message": "Sessão encerrada com sucesso."}
 
@@ -1215,7 +1322,7 @@ async def reset_password(data: ResetPasswordRequest, request: Request):
         )
 
     assert target_email is not None
-    pw_hash = _hash_password(new_password)
+    pw_hash = await asyncio.to_thread(_hash_password, new_password)
     existing_prof = _in_memory_profiles.get(target_email) or {}
     uid = existing_prof.get("user_id") or target_user_id
     if not uid or "@" in str(uid):
@@ -1252,6 +1359,21 @@ async def reset_password(data: ResetPasswordRequest, request: Request):
                 )
         except Exception as e:
             logger.debug(f"Aviso ao incrementar token_version para {target_email}: {e}")
+
+    if pool:
+        try:
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    UPDATE public.auth_sessions SET revoked_at = NOW()
+                    WHERE revoked_at IS NULL
+                      AND (user_id = $1 OR LOWER(user_info->>'email') = $2);
+                    """,
+                    str(uid),
+                    target_email,
+                )
+        except Exception as e:
+            logger.warning(f"Aviso ao revogar sessões persistidas de {target_email}: {e}")
 
     _token_cache.invalidate_user(str(uid), target_email)
     for sess_tok, (_, sess_info) in list(_local_issued_sessions.items()):

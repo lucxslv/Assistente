@@ -6,7 +6,7 @@
 import { CLOUD_API_BASE } from '../config/constants';
 import { api } from './api';
 import { StorageService } from './storage';
-import { StreamEvent } from '../types/chat';
+import { PermissionRequestData, StreamEvent } from '../types/chat';
 
 export interface ImageAttachmentPayload {
   name?: string;
@@ -34,7 +34,14 @@ export interface SendMessageOptions {
   attachments?: DocumentAttachmentPayload[];
   onToken: (token: string) => void;
   onToolCall?: (name: string, args: Record<string, unknown>) => void;
-  onToolStart?: (name: string, friendlyName: string | undefined, args: Record<string, unknown>) => void;
+  onToolStart?: (
+    name: string,
+    friendlyName: string | undefined,
+    args: Record<string, unknown>,
+    callId?: string
+  ) => void;
+  onPermissionRequest?: (data: PermissionRequestData) => void;
+  onPermissionResolved?: (permissionId: string, approved: boolean, callId?: string) => void;
   onToolEnd?: (name: string, friendlyName: string | undefined, result: unknown, status?: string) => void;
   onResetAndFallback?: (fallbackModel?: string, reason?: string) => void;
   onCancelled?: (partialReply: string) => void;
@@ -69,6 +76,8 @@ export class SSEChatTransport implements ChatTransport {
       onToolCall,
       onToolStart,
       onToolEnd,
+      onPermissionRequest,
+      onPermissionResolved,
       onResetAndFallback,
       onCancelled,
       onDone,
@@ -181,8 +190,27 @@ export class SSEChatTransport implements ChatTransport {
               } else if (currentEventType === 'tool_start') {
                 const tName = String(data.name || 'ferramenta');
                 const fName = typeof data.friendly_name === 'string' ? data.friendly_name : undefined;
-                onToolStart?.(tName, fName, (data.args as Record<string, unknown>) || {});
+                onToolStart?.(
+                  tName,
+                  fName,
+                  (data.args as Record<string, unknown>) || {},
+                  typeof data.call_id === 'string' ? data.call_id : undefined
+                );
                 onToolCall?.(tName, (data.args as Record<string, unknown>) || {});
+              } else if (currentEventType === 'permission_request') {
+                onPermissionRequest?.({
+                  permissionId: String(data.permission_id || ''),
+                  callId: typeof data.call_id === 'string' ? data.call_id : undefined,
+                  name: String(data.name || 'ferramenta'),
+                  riskLevel: String(data.risk_level || 'high'),
+                  description: typeof data.description === 'string' ? data.description : undefined,
+                });
+              } else if (currentEventType === 'permission_resolved') {
+                onPermissionResolved?.(
+                  String(data.permission_id || ''),
+                  data.approved === true,
+                  typeof data.call_id === 'string' ? data.call_id : undefined
+                );
               } else if (currentEventType === 'tool_end') {
                 const tName = String(data.name || 'ferramenta');
                 const fName = typeof data.friendly_name === 'string' ? data.friendly_name : undefined;

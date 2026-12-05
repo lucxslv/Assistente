@@ -59,23 +59,20 @@ def test_m1_static_admin_bypass_token_removed():
     assert res_admin.status_code in (401, 404)
 
 
-def test_m1_guest_token_is_never_admin():
-    """Garante que charlie_guest_token em ambiente de teste possui is_admin=False e role='guest'."""
+def test_m1_static_guest_token_is_rejected():
+    """O token estático de convidado é público no código e não pode autenticar ninguém."""
     client = TestClient(app)
     res_me = client.get(
         "/api/auth/me",
         headers={"Authorization": "Bearer charlie_guest_token"},
     )
-    assert res_me.status_code == 200
-    body = res_me.json()
-    assert body["is_admin"] is False
-    assert body["role"] == "guest"
+    assert res_me.status_code == 401
 
     res_admin = client.get(
         "/api/admin/audit/verify",
         headers={"Authorization": "Bearer charlie_guest_token"},
     )
-    assert res_admin.status_code == 404
+    assert res_admin.status_code in (401, 404)
 
 
 def test_m1_token_revocation_on_logout():

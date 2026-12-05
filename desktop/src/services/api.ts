@@ -258,33 +258,6 @@ export async function loginUser(email: string, password: string): Promise<AuthRe
   return data;
 }
 
-export async function loginAsGuest(): Promise<AuthResponse> {
-  try {
-    const res = await apiFetch("/auth/guest", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-    });
-    if (res.ok) {
-      const data = await res.json();
-      saveAuthSession(data);
-      return data;
-    }
-  } catch {
-    // Modo offline / fallback
-  }
-  const fallbackData: AuthResponse = {
-    user: {
-      id: "guest-local",
-      name: "Convidado",
-      email: "guest@charlie.local",
-      role: "guest",
-    },
-    token: "charlie_guest_token",
-  };
-  saveAuthSession(fallbackData);
-  return fallbackData;
-}
-
 export async function logoutUser(): Promise<void> {
   try {
     await apiFetch("/auth/logout", {
@@ -471,19 +444,16 @@ export async function sendChatMessage(
   const base = getApiBase();
   const payload = { message, thread_id: threadId, skip_tts: skipTts };
 
-  let res = await fetch(`${base}/chat`, {
+  const res = await fetch(`${base}/chat`, {
     method: "POST",
     headers: getAuthHeaders(),
     body: JSON.stringify(payload),
   });
 
-  if (res.status === 401 && getStoredToken() !== "charlie_guest_token") {
-    clearInvalidToken();
-    res = await fetch(`${base}/chat`, {
-      method: "POST",
-      headers: getAuthHeaders(),
-      body: JSON.stringify(payload),
-    });
+  if (res.status === 401) {
+    // Sessão expirada: volta para o login em vez de continuar com outra identidade.
+    clearAuthSession();
+    throw new Error("Sua sessão expirou. Entre novamente para continuar.");
   }
 
   if (!res.ok) {
@@ -491,6 +461,19 @@ export async function sendChatMessage(
     throw new Error(`Falha ao enviar mensagem: HTTP ${res.status} ${errorText}`);
   }
   return res.json();
+}
+
+/** Aprova ou nega uma ferramenta de risco alto pedida pelo Charlie no chat. */
+export async function resolveChatPermission(permissionId: string, approved: boolean): Promise<void> {
+  const res = await apiFetch(`/agent/permissions/${encodeURIComponent(permissionId)}/resolve`, {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ approved }),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || `Falha ao registrar a decisão (HTTP ${res.status}).`);
+  }
 }
 
 export async function cancelChatStream(
@@ -569,6 +552,10 @@ export async function sendChatMessageStream(
     signal: options?.signal,
   });
 
+  if (res.status === 401) {
+    clearAuthSession();
+    throw new Error("Sua sessão expirou. Entre novamente para continuar.");
+  }
   if (!res.ok || !res.body) {
     const errText = await res.text().catch(() => "");
     throw new Error(`Falha no envio da mensagem (${res.status}): ${errText || res.statusText}`);

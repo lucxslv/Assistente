@@ -13,13 +13,11 @@ import {
   Square,
   X,
   ShieldCheck,
-  Sparkles,
   KeyRound,
 } from "lucide-react";
 import {
   loginUser,
   registerUser,
-  loginAsGuest,
   requestPasswordReset,
   confirmPasswordReset,
   UserProfile,
@@ -158,23 +156,6 @@ export const AuthGatekeeper: React.FC<AuthGatekeeperProps> = ({ onSuccess }) => 
     } catch (err: any) {
       const msg = err?.message || "Falha na autenticação. Verifique os dados e tente novamente.";
       setError(msg);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleGuestLogin = async () => {
-    setError(null);
-    setSuccessMsg(null);
-    setIsLoading(true);
-    try {
-      const res = await loginAsGuest();
-      setSuccessMsg("Acessando modo convidado...");
-      setTimeout(() => {
-        onSuccess(res.user);
-      }, 500);
-    } catch (err: any) {
-      setError(err?.message || "Falha ao iniciar sessão.");
     } finally {
       setIsLoading(false);
     }
@@ -470,25 +451,6 @@ export const AuthGatekeeper: React.FC<AuthGatekeeperProps> = ({ onSuccess }) => 
               </button>
             )}
 
-            {(mode === "login" || mode === "register") && (
-              <>
-                <div className="relative flex py-2 items-center">
-                  <div className="flex-grow border-t border-[var(--border)]"></div>
-                  <span className="flex-shrink mx-3 text-[10px] text-[var(--text-muted)] font-medium uppercase tracking-wider">ou</span>
-                  <div className="flex-grow border-t border-[var(--border)]"></div>
-                </div>
-
-                <button
-                  type="button"
-                  disabled={isLoading}
-                  onClick={handleGuestLogin}
-                  className="w-full py-2.5 rounded-[14px] bg-[#1E1E20] border border-white/[0.06] hover:border-white/[0.10] text-white hover:text-white font-medium transition-all flex items-center justify-center gap-2 cursor-pointer text-xs hover:bg-[#222224] disabled:opacity-50"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-[var(--accent)]" />
-                  <span>Continuar como Convidado</span>
-                </button>
-              </>
-            )}
           </form>
 
           {/* Garantia de Privacidade */}

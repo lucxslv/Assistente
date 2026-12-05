@@ -192,6 +192,22 @@ async def init_db_pool() -> Optional[asyncpg.Pool]:
                         );
                         CREATE INDEX IF NOT EXISTS idx_password_reset_token_hash ON public.password_reset_tokens(token_hash);
 
+                        -- Sessões locais e revogações compartilhadas entre instâncias serverless
+                        CREATE TABLE IF NOT EXISTS public.auth_sessions (
+                            token_hash TEXT PRIMARY KEY,
+                            user_id TEXT NOT NULL,
+                            user_info JSONB NOT NULL,
+                            expires_at TIMESTAMPTZ NOT NULL,
+                            revoked_at TIMESTAMPTZ,
+                            created_at TIMESTAMPTZ DEFAULT NOW()
+                        );
+                        CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON public.auth_sessions(user_id);
+
+                        CREATE TABLE IF NOT EXISTS public.revoked_tokens (
+                            token_hash TEXT PRIMARY KEY,
+                            expires_at TIMESTAMPTZ NOT NULL
+                        );
+
                         CREATE TABLE IF NOT EXISTS public.user_quotas (
                             user_id TEXT PRIMARY KEY,
                             daily_token_limit INT DEFAULT 250000,

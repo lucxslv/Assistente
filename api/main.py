@@ -66,11 +66,34 @@ ALLOWED_ORIGINS = [
     "https://assistente-xi.vercel.app",
 ]
 
-ALLOWED_ORIGIN_REGEX = (
-    r"^https?:\/\/(?:localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+)(?::\d+)?$"
-    r"|^https:\/\/(?:assistente-[a-zA-Z0-9_-]+|web-charlie-[a-zA-Z0-9_-]+)\.vercel\.app$"
-    r"|^tauri:\/\/localhost$"
-)
+def _build_origin_regex() -> str:
+    """Origens aceitas por padrão de URL.
+
+    - localhost sempre (desenvolvimento local, inclusive contra a nuvem);
+    - rede local (192.168/10/172.16-31) só quando a API roda no PC: na nuvem,
+      qualquer página aberta num dispositivo da LAN poderia usar a API com credenciais;
+    - previews da Vercel só do seu time (VERCEL_TEAM_SLUG). Um curinga como
+      "assistente-*.vercel.app" aceitaria um projeto de qualquer pessoa com esse nome.
+    """
+    import os
+    import re
+
+    patterns = [r"^https?://(?:localhost|127\.0\.0\.1)(?::\d+)?$", r"^tauri://localhost$"]
+
+    is_cloud = bool(os.getenv("VERCEL") or os.getenv("AWS_LAMBDA_FUNCTION_NAME") or os.getenv("ENV") == "production")
+    if not is_cloud:
+        patterns.append(
+            r"^https?://(?:192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+)(?::\d+)?$"
+        )
+
+    team_slug = (os.getenv("VERCEL_TEAM_SLUG") or "").strip().lower()
+    if team_slug and re.fullmatch(r"[a-z0-9-]+", team_slug):
+        patterns.append(rf"^https://(?:assistente|web-charlie)-[a-z0-9-]+-{re.escape(team_slug)}\.vercel\.app$")
+
+    return "|".join(patterns)
+
+
+ALLOWED_ORIGIN_REGEX = _build_origin_regex()
 
 app.add_middleware(
     CORSMiddleware,

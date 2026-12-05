@@ -1,6 +1,6 @@
 import { getApiUrl, getWebSocketUrl } from '@/src/lib/config';
 import { session } from '@/src/lib/session';
-import { api } from '@/src/services/api';
+import { api, ApiError } from '@/src/services/api';
 import { StreamEvent } from '@/src/types/api';
 
 type StreamHandlers = { onEvent: (event: StreamEvent) => void; onError: (message: string) => void; onClose?: () => void };
@@ -65,23 +65,20 @@ export const chatService = {
   },
   async streamSse(message: string, threadId: string, onEvent: (event: StreamEvent) => void, signal?: AbortSignal) {
     const [baseUrl, token] = await Promise.all([getApiUrl(), session.getToken()]);
-    const effectiveToken = token || 'charlie_guest_token';
     const targetUrl = baseUrl || 'https://assistente-xi.vercel.app/api';
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
 
-    let response = await fetch(`${targetUrl}/chat/stream`, {
+    const response = await fetch(`${targetUrl}/chat/stream`, {
       method: 'POST',
       signal,
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${effectiveToken}` },
+      headers,
       body: JSON.stringify({ message, thread_id: threadId, skip_tts: true }),
     });
 
-    if (response.status === 401 && effectiveToken !== 'charlie_guest_token') {
-      response = await fetch(`${targetUrl}/chat/stream`, {
-        method: 'POST',
-        signal,
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer charlie_guest_token' },
-        body: JSON.stringify({ message, thread_id: threadId, skip_tts: true }),
-      });
+    if (response.status === 401) {
+      if (token) await session.clear();
+      throw new ApiError(401, 'Sua sessão expirou. Entre novamente para continuar.');
     }
 
     if (!response.ok) {

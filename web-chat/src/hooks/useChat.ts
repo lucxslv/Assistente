@@ -448,18 +448,59 @@ export function useChat() {
               });
             }
           },
-          onToolStart: (name, friendlyName, args) => {
+          onToolStart: (name, friendlyName, args, callId) => {
             setMessages((prev) =>
               prev.map((msg) => {
                 if (msg.id !== asstMsgId) return msg;
                 const existingTools = msg.tools || [];
                 const newTool: ToolExecutionCard = {
+                  callId,
                   name,
                   friendlyName,
                   args,
                   status: 'executing',
                 };
                 return { ...msg, tools: [...existingTools, newTool] };
+              })
+            );
+          },
+          onPermissionRequest: (perm) => {
+            setMessages((prev) =>
+              prev.map((msg) => {
+                if (msg.id !== asstMsgId) return msg;
+                const tools = (msg.tools || []).map((t) =>
+                  (perm.callId ? t.callId === perm.callId : t.name === perm.name && t.status === 'executing')
+                    ? {
+                        ...t,
+                        permission: {
+                          id: perm.permissionId,
+                          riskLevel: perm.riskLevel,
+                          description: perm.description,
+                          state: 'pending' as const,
+                        },
+                      }
+                    : t
+                );
+                return { ...msg, tools };
+              })
+            );
+          },
+          onPermissionResolved: (permissionId, approved) => {
+            setMessages((prev) =>
+              prev.map((msg) => {
+                if (msg.id !== asstMsgId) return msg;
+                const tools = (msg.tools || []).map((t) =>
+                  t.permission?.id === permissionId
+                    ? {
+                        ...t,
+                        permission: {
+                          ...t.permission,
+                          state: (approved ? 'approved' : 'denied') as 'approved' | 'denied',
+                        },
+                      }
+                    : t
+                );
+                return { ...msg, tools };
               })
             );
           },
@@ -472,7 +513,9 @@ export function useChat() {
                   (t) => t.name === name && t.status === 'executing'
                 );
                 const resolvedStatus: 'completed' | 'error' =
-                  statusStr === 'error' ? 'error' : 'completed';
+                  statusStr === 'error' || statusStr === 'denied' || statusStr === 'blocked'
+                    ? 'error'
+                    : 'completed';
                 if (idx !== -1) {
                   existingTools[idx] = {
                     ...existingTools[idx],

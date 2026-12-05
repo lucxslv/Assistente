@@ -12,7 +12,25 @@ from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger("charlie.agent.experience")
 
-EXPERIENCE_FILE = Path(__file__).resolve().parent.parent.parent / "agent_experience_lessons.json"
+# Lições aprendidas são dados de execução (podem conter trechos das tarefas do usuário):
+# ficam fora do repositório. CHARLIE_DATA_DIR permite escolher a pasta; em nuvem
+# (disco somente leitura) cai no diretório temporário.
+def _default_experience_file() -> Path:
+    data_dir = os.getenv("CHARLIE_DATA_DIR")
+    if data_dir:
+        base = Path(data_dir)
+    elif os.getenv("VERCEL") or os.getenv("AWS_LAMBDA_FUNCTION_NAME"):
+        import tempfile
+        base = Path(tempfile.gettempdir()) / "charlie"
+    else:
+        base = Path.home() / ".charlie"
+    return base / "agent_experience_lessons.json"
+
+
+EXPERIENCE_FILE = _default_experience_file()
+
+# Lições pré-carregadas são genéricas e visíveis a todos; as aprendidas pertencem a um usuário.
+SHARED_OWNER = None
 
 
 @dataclass
@@ -23,10 +41,12 @@ class ExperienceLesson:
     successful_correction: str
     tags: List[str] = field(default_factory=list)
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    owner_id: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "id": self.id,
+            "ownerId": self.owner_id,
             "intentPattern": self.intent_pattern,
             "rootCauseError": self.root_cause_error,
             "successfulCorrection": self.successful_correction,
@@ -43,13 +63,15 @@ class ExperienceLesson:
             successful_correction=data.get("successfulCorrection", ""),
             tags=data.get("tags", []),
             created_at=data.get("createdAt", datetime.now(timezone.utc).isoformat()),
+            owner_id=data.get("ownerId"),
         )
 
 
 class ExperienceMemory:
     """Armazena lições aprendidas de execuções passadas para prevenir erros recorrentes no Windows."""
 
-    def __init__(self, storage_path: Path = EXPERIENCE_FILE) -> None:
+    def __init__(self, storage_path: Optional[Path] = None) -> None:
+        storage_path = storage_path or EXPERIENCE_FILE
         self.storage_path = storage_path
         self._lessons: List[ExperienceLesson] = []
         self._load()
@@ -109,6 +131,7 @@ class ExperienceMemory:
 
     def _save(self):
         try:
+            self.storage_path.parent.mkdir(parents=True, exist_ok=True)
             with open(self.storage_path, "w", encoding="utf-8") as f:
                 json.dump([l.to_dict() for l in self._lessons], f, indent=2, ensure_ascii=False)
         except Exception as e:
@@ -120,6 +143,7 @@ class ExperienceMemory:
         root_cause_error: str,
         successful_correction: str,
         tags: Optional[List[str]] = None,
+        user_id: Optional[str] = None,
     ) -> ExperienceLesson:
         """Registra uma nova lição aprendida após auto-correção bem-sucedida pelo Reflector."""
         lesson = ExperienceLesson(
@@ -128,20 +152,28 @@ class ExperienceMemory:
             root_cause_error=root_cause_error,
             successful_correction=successful_correction,
             tags=tags or ["auto_healed", "windows"],
+            owner_id=str(user_id) if user_id else None,
         )
         self._lessons.append(lesson)
         self._save()
         logger.info(f"ExperienceMemory: Nova lição registrada: '{intent_pattern}' -> '{successful_correction}'")
         return lesson
 
-    def get_relevant_lessons(self, goal: str, max_lessons: int = 3) -> List[ExperienceLesson]:
+    def get_relevant_lessons(
+        self, goal: str, max_lessons: int = 3, user_id: Optional[str] = None
+    ) -> List[ExperienceLesson]:
         """
         Recupera lições procedurais relevantes para injetar no planejador antes de criar o plano (Pre-Flight Retrieval).
+        Só considera as lições compartilhadas e as do próprio usuário: o texto de uma lição
+        vem das tarefas de quem a gerou e não pode vazar para o plano de outra conta.
         """
         normalized_goal = goal.lower()
         scored: List[tuple[int, ExperienceLesson]] = []
+        uid = str(user_id) if user_id else None
 
         for lesson in self._lessons:
+            if lesson.owner_id is not None and lesson.owner_id != uid:
+                continue
             score = 0
             # Pontuação por termos de intenção
             for word in lesson.intent_pattern.lower().split():

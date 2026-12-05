@@ -133,7 +133,7 @@ class AgentPlanner:
         }
 
     @classmethod
-    async def create_plan(cls, goal: str, project: str = "Charlie") -> TaskGraph:
+    async def create_plan(cls, goal: str, project: str = "Charlie", user_id: str | None = None) -> TaskGraph:
         """Decompõe o objetivo usando o LLM ou fallback determinístico robusto."""
         graph = TaskGraph(goal=goal, project=project)
 
@@ -143,7 +143,7 @@ class AgentPlanner:
 
         # Pre-Flight Lesson Retrieval: recupera aprendizados procedurais de execuções passadas
         from brain.agent.experience_memory import experience_memory
-        lessons = experience_memory.get_relevant_lessons(goal)
+        lessons = experience_memory.get_relevant_lessons(goal, user_id=user_id)
         lessons_text = ""
         if lessons:
             lessons_text = "\nLições e Heurísticas de Sessões Passadas (Evite cometer os mesmos erros):\n" + "\n".join(

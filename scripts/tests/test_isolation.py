@@ -1,13 +1,14 @@
 """Teste automatizado de isolamento estrito de dados entre contas (Multi-tenancy)."""
 
 import asyncio
+import os
 import uuid
 from httpx import ASGITransport, AsyncClient
 from api.main import app
 from api.db import get_or_init_db_pool
 
 USER1_ID = "5451c1b4-b5f8-4193-a643-bce1b96a901e"
-USER1_EMAIL = "lucassilvacosta060@gmail.com"
+USER1_EMAIL = os.getenv("ISOLATION_USER1_EMAIL", "user1@charlie.test")
 
 USER2_ID = "e50ad90e-7bed-4c0f-a550-1b3e6b1aea53"
 USER2_EMAIL = "lucas.teste.charlie@gmail.com"

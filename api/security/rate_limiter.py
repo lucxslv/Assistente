@@ -13,16 +13,43 @@ from api.db import get_or_init_db_pool
 logger = logging.getLogger("charlie.api.security.rate_limiter")
 
 
+def _trusted_proxy_hops() -> int:
+    """Quantos proxies confiáveis ficam na frente da API.
+
+    Só esses proxies podem acrescentar entradas válidas ao X-Forwarded-For; tudo à
+    esquerda delas foi escrito pelo próprio cliente e é forjável. Railway e Render
+    colocam um proxy na frente (1 salto). Localmente não há proxy (0): os cabeçalhos
+    são ignorados e vale o IP da conexão.
+    """
+    raw = os.getenv("TRUSTED_PROXY_HOPS")
+    if raw is not None:
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            return 0
+    if os.getenv("RAILWAY_ENVIRONMENT") or os.getenv("RENDER"):
+        return 1
+    return 0
+
+
 def extract_client_ip(request: Optional[Request]) -> str:
-    """Extrai o IP real do cliente mesmo através de proxies e CDN da Vercel."""
+    """Extrai o IP real do cliente sem confiar em cabeçalhos que ele mesmo pode forjar."""
     if not request:
         return "127.0.0.1"
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    real_ip = request.headers.get("x-real-ip")
-    if real_ip:
-        return real_ip.strip()
+
+    # Vercel sobrescreve estes cabeçalhos na borda; o cliente não consegue injetá-los.
+    if os.getenv("VERCEL"):
+        for header in ("x-vercel-forwarded-for", "x-real-ip"):
+            value = request.headers.get(header)
+            if value:
+                return value.split(",")[0].strip()
+
+    hops = _trusted_proxy_hops()
+    if hops > 0:
+        forwarded = [p.strip() for p in (request.headers.get("x-forwarded-for") or "").split(",") if p.strip()]
+        if len(forwarded) >= hops:
+            return forwarded[-hops]
+
     if request.client and request.client.host:
         return request.client.host
     return "127.0.0.1"

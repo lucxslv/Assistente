@@ -16,6 +16,16 @@ export interface ToolCallInfo {
   error_category?: string | null;
   status: "executing" | "completed" | "error";
   host_id?: string; // Host ID where tool executed (for cloud mode)
+  permission?: ToolPermissionInfo;
+}
+
+/** Aprovação exigida pelo backend antes de ferramentas de risco alto (shell, processos, energia). */
+export interface ToolPermissionInfo {
+  id: string;
+  risk_level: string;
+  description?: string;
+  state: "pending" | "sending" | "approved" | "denied";
+  reason?: string;
 }
 
 export interface ServerHealthWidgetData {
@@ -89,6 +99,8 @@ export interface StreamEvent {
     | "cancelled"
     | "error"
     | "reset_and_fallback"
+    | "permission_request"
+    | "permission_resolved"
     | "client_tool_request"
     | "client_tool_call"
     | "turn_suspended";

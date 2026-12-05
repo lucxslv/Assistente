@@ -660,6 +660,13 @@ def test_sec_23_idor_cross_tenant_access_blocked():
     security_report.add_result(res)
 
 
+def _register_regular_user_token(token: str = "torture_regular_user_token") -> str:
+    """Token de usuário comum (não-admin) no cache, já que tokens estáticos foram removidos."""
+    from api.routes.auth import _token_cache
+    _token_cache.set(token, {"id": "torture-regular-user", "email": "regular@charlie.test", "name": "Regular"})
+    return token
+
+
 def test_sec_24_admin_route_stealth_masking():
     """SEC-24 - Blindagem Furtiva de Rotas Admin: Não-admin recebe 404 Not Found (Stealth)."""
     async def run():
@@ -671,7 +678,7 @@ def test_sec_24_admin_route_stealth_masking():
         async with AsyncClient(transport=transport, base_url="http://test") as ac:
             res_admin = await ac.get(
                 "/api/admin/audit/verify",
-                headers={"Authorization": "Bearer charlie_guest_token"},
+                headers={"Authorization": f"Bearer {_register_regular_user_token()}"},
             )
             assert res_admin.status_code == 404, f"Esperado 404 stealth, obtido {res_admin.status_code}"
 
@@ -1070,7 +1077,7 @@ def test_sec_36_error_sanitization_no_traceback_leak():
 
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as ac:
-            res_bad = await ac.get("/api/messages?thread_id=malformed-uuid-123", headers={"Authorization": "Bearer charlie_guest_token"})
+            res_bad = await ac.get("/api/messages?thread_id=malformed-uuid-123", headers={"Authorization": f"Bearer {_register_regular_user_token()}"})
             content = res_bad.text
             assert "Traceback (most recent call last)" not in content, "Traceback vazou na resposta HTTP!"
             assert "psycopg.OperationalError" not in content, "Detalhe interno de SQL vazou na resposta!"

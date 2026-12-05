@@ -178,7 +178,7 @@ class LLMRouter:
 
         if is_agentic:
             is_complex = True
-            reason = "Objetivo multi-etapas detectado (Reasoning Route selecionada)"
+            reason = "Objetivo multi-etapas detectado (Agentic Route selecionada)"
         else:
             # 1. Indicadores de alta complexidade
             if intent in (IntentCategory.PROGRAMMING, IntentCategory.MATH):
@@ -191,26 +191,31 @@ class LLMRouter:
                 is_complex = True
                 reason = "Prompt extenso ou bloco de código complexo"
 
-        mode = RouteMode.REASONING if is_complex else RouteMode.FAST
-
-        # Seleção do modelo baseado no provedor e rota
-        if provider == "gemini":
-            if mode == RouteMode.REASONING:
-                model = self.REASONING_GEMINI_MODEL
-            else:
-                model = self.FAST_GEMINI_MODEL
-        elif provider == "openai":
-            if mode == RouteMode.REASONING:
-                model = self.REASONING_OPENAI_MODEL
-            else:
-                model = self.FAST_OPENAI_MODEL
-        elif provider == "groq":
-            if mode == RouteMode.REASONING:
-                model = self.REASONING_GROQ_MODEL
-            else:
-                model = self.FAST_GROQ_MODEL
+        if is_agentic:
+            mode = RouteMode.AGENTIC
         else:
-            model = config.gemini_model
+            mode = RouteMode.REASONING if is_complex else RouteMode.FAST
+
+        # Seleção do modelo baseado no provedor e rota. Toda rota tem modelo
+        # definido para todo provedor (evita AttributeError no streaming).
+        models_by_provider = {
+            "gemini": {
+                RouteMode.FAST: self.FAST_GEMINI_MODEL,
+                RouteMode.REASONING: self.REASONING_GEMINI_MODEL,
+                RouteMode.AGENTIC: self.AGENTIC_GEMINI_MODEL,
+            },
+            "openai": {
+                RouteMode.FAST: self.FAST_OPENAI_MODEL,
+                RouteMode.REASONING: self.REASONING_OPENAI_MODEL,
+                RouteMode.AGENTIC: self.AGENTIC_OPENAI_MODEL,
+            },
+            "groq": {
+                RouteMode.FAST: self.FAST_GROQ_MODEL,
+                RouteMode.REASONING: self.REASONING_GROQ_MODEL,
+                RouteMode.AGENTIC: self.AGENTIC_GROQ_MODEL,
+            },
+        }
+        model = models_by_provider.get(provider, {}).get(mode) or config.gemini_model
 
         decision = RouteDecision(
             mode=mode,
@@ -242,8 +247,6 @@ class LLMRouter:
                 for valid_model in ("gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite"):
                     if valid_model not in (decision.model_name, alt_gemini):
                         candidates.append(("gemini", valid_model))
-                if valid_model not in (decision.model_name, alt_gemini):
-                    candidates.append(("gemini", valid_model))
             # 2. Provedor alternativo Groq se chave estiver configurada
             if getattr(config, "groq_api_key", None):
                 candidates.append(("groq", self.FAST_GROQ_MODEL))
@@ -256,7 +259,11 @@ class LLMRouter:
             if decision.provider_name.lower() != "gemini" and getattr(config, "gemini_api_key", None):
                 candidates.append(("gemini", self.FAST_GEMINI_MODEL))
 
-            return [c for c in candidates if c != primary]
+            unique: list[tuple[str, str]] = []
+            for candidate in candidates:
+                if candidate != primary and candidate not in unique:
+                    unique.append(candidate)
+            return unique
 
 
 # Instância singleton global do Router e helper direto
