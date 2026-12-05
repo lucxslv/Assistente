@@ -14,6 +14,16 @@ from brain.agent.task_graph import TaskGraph, TaskNode, TaskStatus
 logger = logging.getLogger("charlie.agent.planner")
 
 
+def _describe_failure(exc: BaseException) -> str:
+    """Motivo curto e legível da falha do LLM (mostrado ao usuário, sem stack trace)."""
+    if isinstance(exc, json.JSONDecodeError):
+        return "o LLM não devolveu JSON válido"
+    if isinstance(exc, KeyError):
+        return f"o plano do LLM não tem o campo {exc}"
+    text = str(exc).strip().splitlines()[0] if str(exc).strip() else ""
+    return f"{type(exc).__name__}: {text[:200]}" if text else type(exc).__name__
+
+
 GOAL_PARSER_SYSTEM_PROMPT = """Você é o Charlie Goal Perception & Parser.
 Sua função é analisar a meta bruta solicitada pelo usuário e decompor a percepção analítica:
 1. intent: intenção primordial e propósito final.
@@ -103,10 +113,13 @@ class AgentPlanner:
 
             parsed = json.loads(cleaned)
             if isinstance(parsed, dict) and "intent" in parsed:
-                logger.info(f"AgentPlanner: Meta parsed via LLM com sucesso: {parsed.get('intent')[:60]}")
+                logger.info(f"AgentPlanner: Meta parsed via LLM com sucesso: {str(parsed.get('intent'))[:60]}")
+                parsed["source"] = "llm"
                 return parsed
+            fallback_reason = "LLM devolveu JSON sem o campo 'intent'"
         except Exception as e:
-            logger.debug(f"AgentPlanner: Parsing via LLM falhou ({e}). Usando parsing determinístico.")
+            fallback_reason = _describe_failure(e)
+        logger.warning(f"AgentPlanner: Parsing via LLM falhou ({fallback_reason}). Usando parsing determinístico.")
 
         # 2. Parsing determinístico estruturado
         lower_goal = goal.lower()
@@ -119,6 +132,8 @@ class AgentPlanner:
             extracted_vars.append("target_application")
 
         return {
+            "source": "deterministic_fallback",
+            "fallback_reason": fallback_reason,
             "intent": goal,
             "constraints": [
                 "Ambiente Windows 10/11 x64 (PowerShell / CMD)",
@@ -179,6 +194,9 @@ Percepção Estruturada:
                 cleaned = cleaned.split("```")[1].split("```")[0].strip()
 
             parsed = json.loads(cleaned)
+            # Monta tudo antes de adicionar: um item inválido no meio não pode deixar
+            # metade do plano do LLM misturada com o plano reserva.
+            llm_nodes: List[TaskNode] = []
             for t_data in parsed.get("tasks", []):
                 node = TaskNode(
                     id=t_data["id"],
@@ -191,13 +209,23 @@ Percepção Estruturada:
                     expected_evidence_criteria=t_data.get("expected_evidence_criteria", {}),
                     agent_role="Coding Agent",
                 )
-                graph.add_task(node)
+                llm_nodes.append(node)
 
-            if graph.nodes:
+            if llm_nodes:
+                for node in llm_nodes:
+                    graph.add_task(node)
+                graph.plan_source = "llm"
                 logger.info(f"AgentPlanner: Meta '{goal}' decomposta em {len(graph.nodes)} tarefas pelo LLM.")
                 return graph
+            plan_fallback_reason = "LLM devolveu um plano sem tarefas"
         except Exception as e:
-            logger.warning(f"AgentPlanner: Decomposição via LLM falhou ({e}). Usando planejamento determinístico.")
+            plan_fallback_reason = _describe_failure(e)
+
+        graph.plan_source = "deterministic_fallback"
+        graph.plan_fallback_reason = plan_fallback_reason
+        logger.warning(
+            f"AgentPlanner: Decomposição via LLM falhou ({plan_fallback_reason}). Usando planejamento determinístico."
+        )
 
         # 2. Fallback determinístico inteligente
         lower_goal = goal.lower()

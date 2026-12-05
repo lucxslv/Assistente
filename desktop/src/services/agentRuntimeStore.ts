@@ -1198,6 +1198,19 @@ ${t3 ? t3.slice(0, 1500) : "Processos auditados sem bloqueios ou falhas crítica
     } else if (type === "agent.failed") {
       this.setStatus("failed");
       if (this.session) this.session.summary = data.reason;
+    } else if (type === "agent.plan_fallback") {
+      this.addSessionWarning(data?.message || "O plano reserva foi usado no lugar do plano do LLM.");
+      this.addLog("ERROR", `[plano reserva] ${data?.reason || "motivo desconhecido"}`, data);
+    } else if (type === "agent.started" && data?.environment) {
+      const env = data.environment;
+      this.addLog(
+        "SYSTEM",
+        `Ambiente ${env.fingerprint}: ${env.provider}/${env.model} · modo ${env.mode}`,
+        env,
+      );
+      for (const w of env.warnings || []) {
+        if (w?.level === "error") this.addSessionWarning(w.message);
+      }
     } else if (type === "agent.paused") {
       this.setStatus("paused");
     } else if (type === "agent.resumed") {
@@ -1205,6 +1218,15 @@ ${t3 ? t3.slice(0, 1500) : "Processos auditados sem bloqueios ou falhas crítica
     }
 
     this.emitEvent(type as any, data);
+  }
+
+  private addSessionWarning(message: string) {
+    if (!this.session || !message) return;
+    const current = this.session.warnings || [];
+    if (!current.includes(message)) {
+      this.session.warnings = [...current, message];
+      this.notify();
+    }
   }
 
   public setStatus(status: AgentStatus) {

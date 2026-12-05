@@ -34,6 +34,23 @@ from tools.registry import ToolRegistry
 logger = logging.getLogger("charlie.agent.runtime")
 
 
+async def _environment_snapshot() -> Optional[Dict[str, Any]]:
+    """Resumo do ambiente (provedor, modelo, modo, avisos), registrado em cada execução."""
+    try:
+        from core.doctor import environment_summary
+
+        env = await asyncio.to_thread(environment_summary)
+        logger.info(
+            "AgentRuntime ambiente: fingerprint=%s modo=%s provedor=%s modelo=%s avisos=%s",
+            env["fingerprint"], env["mode"], env["provider"], env["model"],
+            [w["code"] for w in env["warnings"]],
+        )
+        return env
+    except Exception as exc:
+        logger.warning("AgentRuntime: não foi possível coletar o ambiente: %s", exc)
+        return None
+
+
 class AgentRuntime:
     """Gerencia o ciclo de vida do agente, grafo de execução, memória de trabalho e coordenação multi-agente."""
 
@@ -91,11 +108,15 @@ class AgentRuntime:
         })
         self.multi_agent_coordinator = MultiAgentCoordinator(session_id=session_id)
 
+        # Ambiente efetivo desta execução: é o que se compara quando ela diverge em outra máquina.
+        environment = await _environment_snapshot()
+
         await self.emit_event("agent.started", {
             "sessionId": session_id,
             "goal": goal,
             "project": project,
             "subagents": self.multi_agent_coordinator.get_all_subagents_dict(),
+            "environment": environment,
         })
 
         # Etapa 1: Parsing e Planejamento Multi-Agente
@@ -108,6 +129,22 @@ class AgentRuntime:
             AgentRole.PLANNER,
             result=f"Meta decomposta em {len(graph.nodes)} tarefas com evidências planejadas.",
         )
+
+        parse_source = (graph.parsed_goal or {}).get("source")
+        if graph.plan_source != "llm" or parse_source == "deterministic_fallback":
+            reason = graph.plan_fallback_reason or (graph.parsed_goal or {}).get("fallback_reason")
+            await self.emit_event("agent.plan_fallback", {
+                "sessionId": session_id,
+                "planSource": graph.plan_source,
+                "goalParseSource": parse_source,
+                "reason": reason,
+                "message": (
+                    "O LLM não conseguiu planejar esta meta; um plano reserva por palavras-chave está sendo usado. "
+                    f"Motivo: {reason or 'desconhecido'}."
+                    if graph.plan_source != "llm"
+                    else f"A interpretação da meta usou o modo reserva. Motivo: {reason or 'desconhecido'}."
+                ),
+            })
 
         await self.emit_event("agent.perception_parsed", {
             "sessionId": session_id,

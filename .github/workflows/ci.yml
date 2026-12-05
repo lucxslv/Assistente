@@ -1,0 +1,120 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend-tests:
+    name: Backend (pytest)
+    # Windows: o projeto roda no Windows e tem dependências exclusivas dele (pycaw, pyautogui).
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Instalar dependências
+        run: uv sync --frozen
+
+      - name: Testes (inclui suíte de tortura)
+        run: uv run --frozen pytest -q
+
+  serverless-bundle:
+    name: API serverless (requirements.txt)
+    # A Vercel instala só o requirements.txt: garante que a API importa com ele.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Instalar requirements.txt
+        run: pip install -r requirements.txt
+
+      - name: Importar a API como na Vercel
+        env:
+          VERCEL: "1"
+        run: python -c "import api.index, api.main; print('API importada com', len(api.main.app.routes), 'rotas')"
+
+  desktop:
+    name: Desktop (typecheck + build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            shared/package-lock.json
+            desktop/package-lock.json
+
+      # Desktop e Web Chat importam o renderer de shared/, que tem dependências próprias.
+      - run: npm ci
+        working-directory: shared
+      - run: npm ci
+        working-directory: desktop
+      - run: npm run build
+        working-directory: desktop
+
+  web-chat:
+    name: Web Chat (typecheck + build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            shared/package-lock.json
+            web-chat/package-lock.json
+
+      - run: npm ci
+        working-directory: shared
+      - run: npm ci
+        working-directory: web-chat
+      - run: npm run build
+        working-directory: web-chat
+
+  mobile:
+    name: Mobile (typecheck + jest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - run: npm ci
+        working-directory: mobile
+      - run: npm run typecheck
+        working-directory: mobile
+      - run: npx jest --ci --forceExit
+        working-directory: mobile

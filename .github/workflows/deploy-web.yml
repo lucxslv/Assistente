@@ -1,0 +1,67 @@
+name: Deploy Web Chat
+
+# A API já é publicada pela integração da Vercel com este repositório (push na main).
+# O Web Chat é publicado a partir do repositório lucxslv/Web-Charlie: este workflow
+# roda o mesmo deploy-web.ps1 usado localmente, depois que o CI passa na main.
+#
+# Requer o secret WEB_CHARLIE_DEPLOY_TOKEN: um fine-grained token com permissão
+# "Contents: Read and write" apenas no repositório lucxslv/Web-Charlie.
+# Sem o secret, o job é pulado com um aviso.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-web
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Publicar Web Chat
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      DEPLOY_TOKEN: ${{ secrets.WEB_CHARLIE_DEPLOY_TOKEN }}
+    steps:
+      - name: Verificar secret
+        id: guard
+        shell: pwsh
+        run: |
+          if (-not $env:DEPLOY_TOKEN) {
+            Write-Host "::warning::WEB_CHARLIE_DEPLOY_TOKEN não configurado; deploy do Web Chat pulado."
+            "enabled=false" >> $env:GITHUB_OUTPUT
+          } else {
+            "enabled=true" >> $env:GITHUB_OUTPUT
+          }
+
+      - uses: actions/checkout@v4
+        if: steps.guard.outputs.enabled == 'true'
+        with:
+          # O commit que passou no CI; histórico completo para o git subtree split.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        if: steps.guard.outputs.enabled == 'true'
+        with:
+          node-version: 22
+
+      - name: Configurar git e remoto web-charlie
+        if: steps.guard.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add web-charlie "https://x-access-token:$($env:DEPLOY_TOKEN)@github.com/lucxslv/Web-Charlie.git"
+
+      - name: Deploy
+        if: steps.guard.outputs.enabled == 'true'
+        shell: pwsh
+        run: ./deploy-web.ps1

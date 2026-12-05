@@ -33,6 +33,7 @@ import {
 } from "./services/api";
 import { executeDeviceTool } from "./services/deviceExecutor";
 import { AgentEnvironment } from "./components/agent/AgentEnvironment";
+import { ApiTargetBanner } from "./components/ApiTargetBanner";
 import { useAgentRuntime, agentRuntimeStore } from "./services/agentRuntimeStore";
 import { startDeviceHeartbeat, stopDeviceHeartbeat } from "./services/deviceHeartbeat";
 
@@ -659,6 +660,8 @@ export function App() {
                       content: ev.data.reply || m.content,
                       streaming: false,
                       status: "completed",
+                      model: ev.data.model || m.model,
+                      fallbackFrom: ev.data.fallback_used ? ev.data.fallback_from || "modelo principal" : null,
                       widget: ev.data.widget || m.widget,
                       thought:
                         ev.data.thought ||
@@ -768,6 +771,7 @@ export function App() {
   if (!currentUser) {
     return (
       <div className="flex h-screen w-screen bg-black text-[#F2F3F5] font-sans select-none overflow-hidden">
+        <ApiTargetBanner />
         <AuthGatekeeper onSuccess={handleAuthSuccess} />
 
         {/* Banner de Feedback Rápido (Toast) */}
@@ -785,6 +789,7 @@ export function App() {
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[#161618] text-[#F2F3F5] font-sans">
+      <ApiTargetBanner />
       {/* Barra Lateral com Histórico, Navegação e Telemetria */}
       <Sidebar
         threads={threads}

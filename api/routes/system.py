@@ -169,3 +169,16 @@ async def remote_control(req: RemoteControlRequest, user: dict = Depends(get_cur
         return {"status": "ok", "action": "command", "result": result}
 
     raise HTTPException(status_code=400, detail=f"Ação desconhecida: {req.action}")
+
+
+@router.get("/doctor")
+async def system_doctor(probe: bool = False, user: dict = Depends(get_current_user)):
+    """Diagnóstico do ambiente: o que faz o Charlie se comportar diferente nesta máquina.
+
+    `probe=true` também executa o PowerShell para medir codepage e cultura (~1s).
+    Nunca devolve valores de chaves, só se estão presentes.
+    """
+    import asyncio
+    from core.doctor import collect_environment
+
+    return await asyncio.to_thread(collect_environment, probe)

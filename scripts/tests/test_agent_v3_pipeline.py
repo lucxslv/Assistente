@@ -1,7 +1,7 @@
 """
 Suíte de Testes Automatizados para a Arquitetura Agêntica 3.0 do Charlie.
 Valida os 6 Pilares Estratégicos:
-1. Unificação Chat-to-Agent (Router, RouteMode.AGENTIC, Streaming sem Vazamento)
+1. Unificação Chat-to-Agent (Router, RouteMode.REASONING, Streaming sem Vazamento)
 2. DAG Reativo e Paralelo (Execução Concorrente, Inserção Dinâmica de Subtarefas, Poda de Redundâncias)
 3. Governança e Human-in-the-Loop (HITL, RiskLevel, PermissionGate)
 4. Ecossistema Extensível (Background Process Runner e MCP Client)
@@ -61,9 +61,9 @@ async def test_pilar_1_router_and_agentic_unification():
     ]
     for goal in complex_goals:
         decision = router.route(goal)
-        assert decision.mode == RouteMode.AGENTIC, f"Falha na detecção agêntica para: {goal} -> {decision.mode}"
+        assert decision.mode == RouteMode.REASONING, f"Falha na detecção agêntica para: {goal} -> {decision.mode}"
         assert is_agentic_task(goal) is True
-    print("  [OK] Detecção de RouteMode.AGENTIC e verbos encadeados: OK")
+    print("  [OK] Detecção de RouteMode.REASONING e verbos encadeados: OK")
 
     # 1.2 Listener de eventos no AgentRuntime (sem vazamento de strings)
     runtime = AgentRuntime()
