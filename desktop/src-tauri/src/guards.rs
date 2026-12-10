@@ -98,34 +98,51 @@ fn check_components(path: &Path) -> Result<(), String> {
     if names.iter().any(|n| SYSTEM_DIRS.contains(&n.as_str())) {
         return Err(SYSTEM_MESSAGE.into());
     }
-    if let Some((file_name, dirs)) = names.split_last() {
+    // A pasta sensível em si (listar `.gnupg`) e qualquer coisa dentro dela.
+    if names.iter().any(|n| SENSITIVE_DIRS.contains(&n.as_str())) {
+        return Err(SENSITIVE_MESSAGE.into());
+    }
+    if let Some(file_name) = names.last() {
         if SENSITIVE_NAME_PATTERNS.iter().any(|p| file_name.contains(p)) {
-            return Err(SENSITIVE_MESSAGE.into());
-        }
-        if dirs.iter().any(|d| SENSITIVE_DIRS.contains(&d.as_str())) {
             return Err(SENSITIVE_MESSAGE.into());
         }
     }
     Ok(())
 }
 
-/// O ancestral mais próximo que existe, resolvido no disco (segue junções e links).
-fn canonical_existing(path: &Path) -> Option<PathBuf> {
-    let mut current = path;
-    loop {
-        if let Ok(resolved) = current.canonicalize() {
-            let rest = path.strip_prefix(current).ok()?;
-            return Some(resolved.join(rest));
-        }
-        current = current.parent()?;
-    }
-}
+/// Links seguidos no máximo (evita laço entre links).
+const MAX_LINK_DEPTH: usize = 16;
 
 /// `Err` com a mensagem para o usuário quando o caminho é sensível ou do sistema.
+///
+/// Confere o caminho como foi escrito e, componente por componente, o destino de cada
+/// link simbólico ou junção, **mesmo quando o destino ainda não existe**. Sem isso, um
+/// link quebrado `Documentos/x -> ~/.ssh` passava (o `canonicalize` falha nele) e a
+/// escrita criava o arquivo dentro da pasta protegida.
 pub fn check_path(path: &Path) -> Result<(), String> {
-    check_components(&normalize(path))?;
-    if let Some(real) = canonical_existing(path) {
-        check_components(&normalize(&real))?;
+    check_path_depth(&normalize(path), 0)
+}
+
+fn check_path_depth(path: &Path, depth: usize) -> Result<(), String> {
+    if depth > MAX_LINK_DEPTH {
+        return Err("Acesso negado: links demais no caminho.".into());
+    }
+    check_components(path)?;
+
+    let mut current = PathBuf::new();
+    for component in path.components() {
+        current.push(component.as_os_str());
+        let Ok(meta) = std::fs::symlink_metadata(&current) else {
+            break; // daqui em diante nada existe: não há mais links para seguir
+        };
+        // No Windows, `is_symlink` também vale para junções.
+        if meta.file_type().is_symlink() {
+            let target = std::fs::read_link(&current).map_err(|_| SENSITIVE_MESSAGE.to_string())?;
+            let base = current.parent().map(Path::to_path_buf).unwrap_or_default();
+            let resolved = if target.is_absolute() { target } else { base.join(target) };
+            let rest = path.strip_prefix(&current).unwrap_or(Path::new(""));
+            return check_path_depth(&normalize(&resolved.join(rest)), depth + 1);
+        }
     }
     Ok(())
 }
@@ -182,6 +199,8 @@ mod tests {
             "C:\\Users\\a\\.ssh\\id_rsa",
             "C:\\Users\\a\\.ssh\\config",
             "C:\\Users\\a\\.aws\\config",
+            "C:\\Users\\a\\.gnupg",
+            "C:\\Users\\a\\.ssh",
             "C:\\Users\\a\\projeto\\.git\\HEAD",
             "C:\\Users\\a\\Downloads\\credentials.json",
             "C:\\Users\\a\\Documents\\..\\.ssh\\known_hosts",
@@ -228,6 +247,31 @@ mod tests {
             assert!(check_path(&link.join("win.ini")).is_err());
             let _ = std::fs::remove_dir(&link);
         }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn follows_dangling_links_into_protected_folders() {
+        // Junção numa pasta comum apontando para uma `.ssh` que ainda não existe:
+        // o canonicalize falha nela, mas o destino é protegido.
+        let base = std::env::temp_dir().join(format!("charlie-guard-dangling-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("pasta-comum")).unwrap();
+        let link = base.join("pasta-comum").join("atalho");
+        let created = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&link)
+            .arg(base.join(".ssh"))
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        assert!(created, "mklink /J falhou no runner");
+        assert!(!base.join(".ssh").exists());
+        assert!(check_path(&link.join("new_key")).is_err());
+        assert!(check_path(&link).is_err());
+        // Um arquivo comum ao lado do link continua permitido.
+        assert!(check_path(&base.join("pasta-comum").join("notas.txt")).is_ok());
+        let _ = std::fs::remove_dir(&link);
         let _ = std::fs::remove_dir_all(&base);
     }
 }

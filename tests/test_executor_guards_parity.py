@@ -32,6 +32,8 @@ def test_rust_and_python_protect_the_same_names_and_folders():
     "C:/Users/a/.aws/config",
     "C:/Users/a/projeto/.git/HEAD",
     "C:/Users/a/.ssh/id_rsa",
+    "C:/Users/a/.gnupg",
+    "C:/Users/a/.aws",
 ])
 def test_python_blocks_everything_inside_sensitive_folders(path):
     blocked, _ = is_blocked_path(Path(path))

@@ -29,7 +29,13 @@ def is_blocked_path(p: Path) -> tuple[bool, str]:
     for s in SENSITIVE_PATTERNS:
         if s in name_lower:
             return True, "Acesso negado: arquivos de configuração interna, credenciais ou segredos são estritamente protegidos."
-    if any(part.lower() in SENSITIVE_DIRS for part in p.parts[:-1]):
+    # A pasta sensível em si (listar `.gnupg`) e qualquer coisa dentro dela, também
+    # depois de seguir links.
+    try:
+        resolved_parts = p.resolve().parts
+    except Exception:
+        resolved_parts = ()
+    if any(part.lower() in SENSITIVE_DIRS for part in (*p.parts, *resolved_parts)):
         return True, "Acesso negado: arquivos de configuração interna, credenciais ou segredos são estritamente protegidos."
 
     repo_root = Path.cwd().resolve()
