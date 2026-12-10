@@ -195,3 +195,132 @@ def test_empty_database_url_fails_fast_instead_of_trying_localhost(monkeypatch):
     monkeypatch.setattr(psycopg, "connect", _should_not_connect)
     with pytest.raises(DatabaseNotConfigured):
         open_sync_connection("")
+
+
+def test_music_tools_answer_honestly_without_audio_output(monkeypatch):
+    """Sem saída de áudio (como no runner do CI), o player avisa em vez de quebrar."""
+    import tools.media_player as mp
+
+    monkeypatch.setattr(mp, "audio_backend_problem", lambda: "nenhum dispositivo de saída de áudio")
+    mp.media_manager.set_ducking(True)  # não pode lançar
+    mp.media_manager.set_ducking(False)
+
+    assert asyncio.run(mp.media_manager.play("qualquer")) == mp.AUDIO_UNAVAILABLE
+    assert mp.media_manager.pause() == mp.NOTHING_PLAYING
+
+    report = doctor.collect_environment(include_folders=False)
+    assert report["media"]["audio_output"] is False
+    assert "audio_output_missing" in {w["code"] for w in report["warnings"]}
+
+
+def test_music_volume_and_ducking_scale_the_samples():
+    from tools.media_player import DUCKING_FACTOR, MediaManager
+
+    manager = MediaManager()
+    assert manager.set_volume(50) == "Volume ajustado para 50%."
+    assert manager.gain() == pytest.approx(0.5)
+    manager.set_ducking(True)
+    assert manager.gain() == pytest.approx(0.5 * DUCKING_FACTOR)
+    assert manager.set_volume("abc") == "Volume ajustado para 100%."
+
+
+def test_music_playback_pause_resume_stop_with_a_real_stream(monkeypatch, tmp_path):
+    """Toca um AAC gerado na hora, servido por HTTP só com `Range` (como o YouTube), num dispositivo falso."""
+    import threading
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    import av
+    import numpy as np
+    import sounddevice as sd
+
+    import tools.media_player as mp
+
+    audio_file = tmp_path / "tom.aac"
+    with av.open(str(audio_file), "w", format="adts") as out:
+        stream = out.add_stream("aac", rate=44100)
+        stream.layout = "mono"
+        t = np.arange(44100 * 3) / 44100
+        frame = av.AudioFrame.from_ndarray(
+            (0.3 * np.sin(2 * np.pi * 440 * t)).astype("float32")[None, :], format="fltp", layout="mono"
+        )
+        frame.sample_rate = 44100
+        for packet in stream.encode(frame):
+            out.mux(packet)
+        for packet in stream.encode(None):
+            out.mux(packet)
+
+    payload = audio_file.read_bytes()
+    full_requests = []
+
+    class RangeOnlyHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            header = self.headers.get("Range")
+            if not header:  # o YouTube recusa download sem intervalo
+                full_requests.append(self.path)
+                self.send_response(403)
+                self.end_headers()
+                return
+            start, end = header.split("=")[1].split("-")
+            start, end = int(start), min(int(end), len(payload) - 1)
+            body = payload[start:end + 1]
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{len(payload)}")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), RangeOnlyHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/tom.aac"
+
+    written = []
+
+    class FakeOutput:
+        def __init__(self, **kwargs):
+            assert kwargs["samplerate"] == mp.SAMPLE_RATE and kwargs["channels"] == mp.CHANNELS
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def write(self, data):
+            written.append(data.copy())
+            time.sleep(0.01)  # simula o ritmo do dispositivo
+
+        def start(self):
+            pass
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(mp, "audio_backend_problem", lambda: None)
+    monkeypatch.setattr(sd, "OutputStream", FakeOutput)
+    monkeypatch.setattr(mp, "_find_audio_stream", lambda q: (url, "Tom de teste", {"User-Agent": "teste"}))
+
+    manager = mp.MediaManager()
+    manager.set_volume(50)
+    assert asyncio.run(manager.play("tom")) == "Tocando agora: Tom de teste"
+    time.sleep(0.2)
+    assert written, "nenhum áudio chegou ao dispositivo"
+    assert written[0].shape[1] == 2 and np.abs(written[0]).max() <= 0.5 * 0.3 + 0.01
+
+    assert manager.pause() == "Música pausada."
+    time.sleep(0.1)
+    frozen = len(written)
+    time.sleep(0.15)
+    assert len(written) == frozen, "continuou tocando pausado"
+
+    assert manager.resume() == "Música retomada."
+    time.sleep(0.1)
+    assert len(written) > frozen
+
+    assert manager.stop() == "Música parada."
+    assert manager.stop() == mp.NOTHING_PLAYING
+    server.shutdown()
+    assert not full_requests, "pediu o arquivo inteiro sem Range"

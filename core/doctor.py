@@ -190,6 +190,17 @@ def _data_info() -> dict[str, Any]:
     }
 
 
+def _media_info() -> dict[str, Any]:
+    """Dependências nativas que mudam de máquina para máquina (instaladas fora do Python)."""
+    try:
+        from tools.media_player import audio_backend_problem
+
+        problem = audio_backend_problem()
+    except Exception as exc:
+        problem = str(exc)
+    return {"audio_output": problem is None, "audio_problem": problem}
+
+
 def _probe_powershell() -> dict[str, Any]:
     exe = shutil.which("powershell.exe") or shutil.which("powershell")
     result: dict[str, Any] = {"powershell": exe, "pwsh": shutil.which("pwsh")}
@@ -264,6 +275,11 @@ def _warnings(report: dict[str, Any]) -> list[dict[str, str]]:
         elif not info["resolved_exists"]:
             add("warning", "folder_missing", f"'{info['alias']}' resolve para {info['resolved']}, que não existe.")
 
+    media = report.get("media")
+    if media is not None and not media.get("audio_output"):
+        add("warning", "audio_output_missing",
+            f"Sem saída de áudio ({media.get('audio_problem')}): música e respostas faladas não tocam nesta máquina.")
+
     ps = report.get("powershell")
     if ps:
         if not ps.get("powershell"):
@@ -293,6 +309,7 @@ def _fingerprint(report: dict[str, Any]) -> str:
         "ui_language": loc.get("ui_language"),
         "oem_codepage": loc.get("oem_codepage"),
         "onedrive": folders.get("_onedrive_dir_exists"),
+        "audio_output": (report.get("media") or {}).get("audio_output"),
         "folders_ok": sorted(
             k for k, v in folders.items() if not k.startswith("_") and v["matches_windows"] and v["resolved_exists"]
         ),
@@ -312,6 +329,7 @@ def collect_environment(probe: bool = False, include_folders: Optional[bool] = N
         "locale": _windows_locale(),
         "folders": _folders_info() if include_folders else None,
         "data": _data_info(),
+        "media": _media_info() if not runtime["cloud_markers"] else None,
         "powershell": _probe_powershell() if (probe and platform.system() == "Windows") else None,
     }
     report["warnings"] = _warnings(report)
@@ -362,6 +380,9 @@ def format_report(report: dict[str, Any]) -> str:
         lines.append(f"  caminho vazio vira: {folders['_default_for_empty_path']}")
     data = report["data"]
     lines.append(f"Dados        lições: {data['experience_lessons']} em {data['experience_file']}")
+    if report.get("media") is not None:
+        media = report["media"]
+        lines.append(f"Áudio        saída: {'ok' if media['audio_output'] else media['audio_problem']}")
     ps = report.get("powershell")
     if ps:
         lines.append(
