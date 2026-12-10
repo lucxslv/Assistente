@@ -23,7 +23,7 @@ from brain.agent.failure_memory import FailureMemory
 from brain.agent.planner import AgentPlanner
 from brain.agent.working_memory import AgentWorkingMemory
 from brain.agent.reflector import ReflectorAgent, CorrectionPlan
-from brain.agent.governance import permission_gate, RiskLevel
+from brain.agent.governance import new_permission_id, permission_gate, RiskLevel
 from brain.agent.multi_agent import (
     MultiAgentCoordinator,
     AgentRole,
@@ -298,7 +298,7 @@ class AgentRuntime:
             risk = permission_gate.assess_risk(task.tool, resolved_args)
             if permission_gate.needs_approval(risk):
                 task.status = TaskStatus.WAITING_PERMISSION
-                perm_id = f"perm_{uuid.uuid4().hex[:8]}"
+                perm_id = new_permission_id()
 
                 await self.emit_event("agent.permission_requested", {
                     "permissionId": perm_id,

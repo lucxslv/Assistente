@@ -231,6 +231,24 @@ async def init_db_pool() -> Optional[asyncpg.Pool]:
                             expires_at TIMESTAMPTZ NOT NULL
                         );
 
+                        -- Aprovações de ferramentas de risco visíveis para todas as instâncias
+                        CREATE TABLE IF NOT EXISTS public.permission_requests (
+                            id TEXT PRIMARY KEY,
+                            user_id TEXT,
+                            tool TEXT NOT NULL,
+                            arguments JSONB,
+                            risk_level TEXT,
+                            description TEXT,
+                            status TEXT NOT NULL DEFAULT 'pending',
+                            reason TEXT,
+                            resolved_by TEXT,
+                            created_at TIMESTAMPTZ DEFAULT NOW(),
+                            expires_at TIMESTAMPTZ NOT NULL,
+                            resolved_at TIMESTAMPTZ
+                        );
+                        CREATE INDEX IF NOT EXISTS idx_permission_requests_user_status
+                            ON public.permission_requests(user_id, status);
+
                         CREATE TABLE IF NOT EXISTS public.user_quotas (
                             user_id TEXT PRIMARY KEY,
                             daily_token_limit INT DEFAULT 250000,
