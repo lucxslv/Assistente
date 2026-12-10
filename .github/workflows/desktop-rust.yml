@@ -1,0 +1,58 @@
+name: Desktop Rust
+
+# Testes do executor do PC (comandos Rust do Tauri) num Windows limpo: proteções de
+# caminhos e comandos, timeout e ações de energia. Só roda quando o Rust muda.
+on:
+  pull_request:
+    paths:
+      - "desktop/src-tauri/**"
+      - ".github/workflows/desktop-rust.yml"
+  push:
+    branches: [main]
+    paths:
+      - "desktop/src-tauri/**"
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-rust-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  cargo-test:
+    name: cargo test (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            shared/package-lock.json
+            desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+
+      - run: npm ci
+        working-directory: shared
+      - run: npm ci
+        working-directory: desktop
+
+      # O tauri::generate_context! precisa do frontend compilado, e o tauri-build
+      # confere o yt-dlp embutido (bundle.externalBin).
+      - run: npm run build
+        working-directory: desktop
+      - run: npm run fetch:yt-dlp
+        working-directory: desktop
+
+      - name: cargo test
+        run: cargo test --lib --manifest-path desktop/src-tauri/Cargo.toml

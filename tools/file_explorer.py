@@ -14,6 +14,10 @@ SENSITIVE_PATTERNS = {
     "token", "supabase", "config.py", "service_account",
 }
 
+# Pastas cujo conteúdo inteiro é sensível (só o nome final deixava passar `.ssh/config`).
+# Mesma regra de desktop/src-tauri/src/guards.rs: mude os dois juntos.
+SENSITIVE_DIRS = {".ssh", ".aws", ".gnupg", ".git"}
+
 INTERNAL_PROJECT_DIRS = {
     "api", "brain", "core", "memory", "tools", "providers", ".venv", "node_modules", "src-tauri"
 }
@@ -25,6 +29,8 @@ def is_blocked_path(p: Path) -> tuple[bool, str]:
     for s in SENSITIVE_PATTERNS:
         if s in name_lower:
             return True, "Acesso negado: arquivos de configuração interna, credenciais ou segredos são estritamente protegidos."
+    if any(part.lower() in SENSITIVE_DIRS for part in p.parts[:-1]):
+        return True, "Acesso negado: arquivos de configuração interna, credenciais ou segredos são estritamente protegidos."
 
     repo_root = Path.cwd().resolve()
     try:
