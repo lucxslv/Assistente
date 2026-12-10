@@ -14,6 +14,10 @@ export interface CommandExecutionResult {
   exit_code: number;
   success: boolean;
   execution_time_ms: number;
+  /** Passou do tempo limite e foi encerrado (padrão: 30 s). */
+  timed_out?: boolean;
+  /** Recusado pelas proteções contra comandos destrutivos; não rodou. */
+  blocked?: boolean;
 }
 
 export interface LocalFileInfo {
@@ -57,12 +61,14 @@ const APP_PROTOCOLS: Record<string, string> = {
 
 export async function executeSystemCommand(
   command: string,
-  cwd?: string
+  cwd?: string,
+  timeoutSecs?: number
 ): Promise<CommandExecutionResult> {
   try {
     return await invoke<CommandExecutionResult>("execute_system_command", {
       command,
       cwd: cwd || null,
+      timeoutSecs: timeoutSecs ?? null,
     });
   } catch (err: any) {
     return {
@@ -154,6 +160,7 @@ export async function executeDeviceTool(name: string, args: Record<string, any>)
       const command = String(args.command || args.cmd || "");
       const cwd = args.cwd ? String(args.cwd) : undefined;
       const res = await executeSystemCommand(command, cwd);
+      if (res.blocked) return `Erro: ${res.stderr}`;
       const output = [
         res.stdout ? `STDOUT:\n${res.stdout.trim()}` : "",
         res.stderr ? `STDERR:\n${res.stderr.trim()}` : "",
@@ -161,7 +168,8 @@ export async function executeDeviceTool(name: string, args: Record<string, any>)
       ]
         .filter(Boolean)
         .join("\n\n");
-      return output;
+      // Começa com "Erro" para o host marcar a ferramenta como falha.
+      return res.timed_out ? `Erro: o comando excedeu o tempo limite e foi encerrado.\n\n${output}` : output;
     }
 
     if (name === "get_process_list" || name === "ps") {
@@ -227,7 +235,12 @@ export async function executeDeviceTool(name: string, args: Record<string, any>)
       return res;
     }
 
-    if (name === "lock_workstation" || name === "lock" || name === "system_power_action") {
+    if (name === "system_power_action") {
+      // lock, sleep, shutdown ou restart; qualquer outra ação vira erro (antes, tudo bloqueava a tela).
+      return await invoke<string>("system_power_action_native", { action: String(args.action || "") });
+    }
+
+    if (name === "lock_workstation" || name === "lock") {
       const res = await invoke<string>("lock_workstation");
       return res;
     }

@@ -8,6 +8,7 @@ use tauri::{
 };
 use reqwest::Client;
 
+pub mod guards;
 pub mod music;
 pub mod system;
 
@@ -340,6 +341,7 @@ fn resolve_local_user_path(input_path: &str) -> std::path::PathBuf {
 #[tauri::command]
 fn create_local_directory(path: String) -> Result<String, String> {
     let target = resolve_local_user_path(&path);
+    guards::check_path(&target)?;
     std::fs::create_dir_all(&target).map_err(|e| format!("Erro ao criar pasta: {}", e))?;
     Ok(format!("Pasta criada com sucesso em: {}", target.display()))
 }
@@ -347,6 +349,7 @@ fn create_local_directory(path: String) -> Result<String, String> {
 #[tauri::command]
 fn write_local_file(path: String, content: String) -> Result<String, String> {
     let target = resolve_local_user_path(&path);
+    guards::check_path(&target)?;
     if let Some(parent) = target.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -356,41 +359,44 @@ fn write_local_file(path: String, content: String) -> Result<String, String> {
 
 #[tauri::command]
 fn system_power_action_native(action: String) -> Result<String, String> {
-    let act = action.to_lowercase();
-    match act.as_str() {
-        "lock" => {
-            #[cfg(windows)]
-            {
-                use std::process::Command;
-                use std::os::windows::process::CommandExt;
-                let _ = Command::new("rundll32.exe")
-                    .args(&["user32.dll,LockWorkStation"])
-                    .creation_flags(0x08000000)
-                    .spawn();
-                Ok("Computador bloqueado com sucesso.".into())
-            }
-            #[cfg(not(windows))]
-            {
-                Ok("Bloqueio de tela não suportado neste OS.".into())
-            }
-        }
-        "sleep" => {
-            #[cfg(windows)]
-            {
-                use std::process::Command;
-                use std::os::windows::process::CommandExt;
-                let _ = Command::new("rundll32.exe")
-                    .args(&["powrprof.dll,SetSuspendState", "0,1,0"])
-                    .creation_flags(0x08000000)
-                    .spawn();
-                Ok("Comando de suspensão enviado.".into())
-            }
-            #[cfg(not(windows))]
-            {
-                Ok("Suspensão não suportada neste OS.".into())
-            }
-        }
-        _ => Ok(format!("Ação '{}' executada.", action)),
+    let (program, args, message) = power_command(&action)?;
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let output = cmd.output().map_err(|e| format!("Falha ao executar a ação {}: {}", action, e))?;
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(format!("Falha ao executar a ação {}: {}", action, if detail.is_empty() { "erro desconhecido".into() } else { detail }));
+    }
+    Ok(message.to_string())
+}
+
+const LOCK_ARGS: &[&str] = &["user32.dll,LockWorkStation"];
+const SLEEP_ARGS: &[&str] = &["powrprof.dll,SetSuspendState", "0,1,0"];
+const SHUTDOWN_ARGS: &[&str] = &["/s", "/t", "60"];
+const RESTART_ARGS: &[&str] = &["/r", "/t", "60"];
+
+/// Programa, argumentos e mensagem de cada ação de energia (as mesmas do motor Python:
+/// desligar e reiniciar esperam 60 s, para dar tempo de cancelar com `shutdown /a`).
+fn power_command(action: &str) -> Result<(&'static str, &'static [&'static str], &'static str), String> {
+    match action.trim().to_lowercase().as_str() {
+        "lock" => Ok(("rundll32.exe", LOCK_ARGS, "O computador foi bloqueado com sucesso.")),
+        "sleep" => Ok(("rundll32.exe", SLEEP_ARGS, "O comando de suspensão foi enviado.")),
+        "shutdown" => Ok((
+            "shutdown",
+            SHUTDOWN_ARGS,
+            "Atenção: o computador será desligado em 60 segundos. Para cancelar, rode 'shutdown /a'.",
+        )),
+        "restart" => Ok((
+            "shutdown",
+            RESTART_ARGS,
+            "Atenção: o computador será reiniciado em 60 segundos. Para cancelar, rode 'shutdown /a'.",
+        )),
+        other => Err(format!("Ação desconhecida: {}. Use lock, sleep, shutdown ou restart.", other)),
     }
 }
 
@@ -437,6 +443,10 @@ pub struct CommandExecutionResult {
     pub exit_code: i32,
     pub success: bool,
     pub execution_time_ms: u64,
+    /// O comando passou do tempo limite e foi encerrado.
+    pub timed_out: bool,
+    /// O comando foi recusado pelas proteções (guards::check_command) e não rodou.
+    pub blocked: bool,
 }
 
 #[derive(Serialize)]
@@ -457,61 +467,147 @@ pub struct LocalProcessInfo {
     pub status: String,
 }
 
-#[tauri::command]
-async fn execute_system_command(command: String, cwd: Option<String>) -> Result<CommandExecutionResult, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let start = std::time::Instant::now();
-        let working_dir = cwd.map(|c| resolve_local_user_path(&c));
+/// Tempo máximo padrão de um comando (o mesmo do motor Python). O terminal manual do
+/// painel lateral pede mais; nenhum pedido passa de `MAX_COMMAND_TIMEOUT_SECS`.
+const DEFAULT_COMMAND_TIMEOUT_SECS: u64 = 30;
+const MAX_COMMAND_TIMEOUT_SECS: u64 = 3600;
 
+fn spawn_reader<R: std::io::Read + Send + 'static>(
+    pipe: Option<R>,
+) -> (Arc<Mutex<Vec<u8>>>, std::thread::JoinHandle<()>) {
+    let buffer = Arc::new(Mutex::new(Vec::new()));
+    let sink = buffer.clone();
+    let handle = std::thread::spawn(move || {
+        if let Some(mut pipe) = pipe {
+            let mut chunk = [0u8; 8192];
+            loop {
+                match pipe.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => sink.lock().unwrap().extend_from_slice(&chunk[..n]),
+                }
+            }
+        }
+    });
+    (buffer, handle)
+}
+
+/// Encerra o processo e tudo o que ele abriu (o PowerShell pode ter iniciado filhos).
+fn kill_process_tree(child: &mut std::process::Child) {
     #[cfg(windows)]
     {
-        use std::process::Command;
         use std::os::windows::process::CommandExt;
-        let mut cmd = Command::new("powershell.exe");
-        cmd.args(&["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &command]);
-        cmd.creation_flags(0x08000000);
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &child.id().to_string(), "/T", "/F"])
+            .creation_flags(0x08000000)
+            .output();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Roda o comando com limite de tempo. Ao estourar, encerra a árvore de processos e
+/// devolve o que já tinha saído, com `timed_out = true`.
+fn run_with_timeout(mut cmd: std::process::Command, timeout: Duration) -> Result<CommandExecutionResult, String> {
+    use std::process::Stdio;
+    let start = std::time::Instant::now();
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| format!("Erro ao executar comando: {}", e))?;
+    let (stdout_buf, stdout_reader) = spawn_reader(child.stdout.take());
+    let (stderr_buf, stderr_reader) = spawn_reader(child.stderr.take());
+
+    let deadline = start + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if std::time::Instant::now() >= deadline => break None,
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(e) => {
+                kill_process_tree(&mut child);
+                return Err(format!("Erro ao aguardar o comando: {}", e));
+            }
+        }
+    };
+    let timed_out = status.is_none();
+    if timed_out {
+        kill_process_tree(&mut child);
+    }
+
+    // Um processo filho que herdou a saída pode mantê-la aberta: não espera para sempre.
+    let grace = std::time::Instant::now() + Duration::from_secs(2);
+    for reader in [&stdout_reader, &stderr_reader] {
+        while !reader.is_finished() && std::time::Instant::now() < grace {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    let stdout = String::from_utf8_lossy(&stdout_buf.lock().unwrap()).to_string();
+    let mut stderr = String::from_utf8_lossy(&stderr_buf.lock().unwrap()).to_string();
+    if timed_out {
+        if !stderr.is_empty() {
+            stderr.push('\n');
+        }
+        stderr.push_str(&format!(
+            "Tempo limite de {} s excedido: o comando foi encerrado.",
+            timeout.as_secs()
+        ));
+    }
+    let exit_code = status.and_then(|s| s.code()).unwrap_or(-1);
+    Ok(CommandExecutionResult {
+        stdout,
+        stderr,
+        exit_code,
+        success: status.map(|s| s.success()).unwrap_or(false),
+        execution_time_ms: start.elapsed().as_millis() as u64,
+        timed_out,
+        blocked: false,
+    })
+}
+
+fn blocked_result(reason: String) -> CommandExecutionResult {
+    CommandExecutionResult {
+        stdout: String::new(),
+        stderr: reason,
+        exit_code: -1,
+        success: false,
+        execution_time_ms: 0,
+        timed_out: false,
+        blocked: true,
+    }
+}
+
+#[tauri::command]
+async fn execute_system_command(
+    command: String,
+    cwd: Option<String>,
+    timeout_secs: Option<u64>,
+) -> Result<CommandExecutionResult, String> {
+    if let Err(reason) = guards::check_command(&command) {
+        return Ok(blocked_result(reason));
+    }
+    let timeout = Duration::from_secs(
+        timeout_secs.unwrap_or(DEFAULT_COMMAND_TIMEOUT_SECS).clamp(1, MAX_COMMAND_TIMEOUT_SECS),
+    );
+    tauri::async_runtime::spawn_blocking(move || {
+        let working_dir = cwd.map(|c| resolve_local_user_path(&c));
+
+        #[cfg(windows)]
+        let mut cmd = {
+            use std::os::windows::process::CommandExt;
+            let mut cmd = std::process::Command::new("powershell.exe");
+            cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &command]);
+            cmd.creation_flags(0x08000000);
+            cmd
+        };
+        #[cfg(not(windows))]
+        let mut cmd = {
+            let mut cmd = std::process::Command::new("sh");
+            cmd.args(["-c", &command]);
+            cmd
+        };
         if let Some(dir) = working_dir {
             cmd.current_dir(dir);
         }
-
-        let output = cmd.output().map_err(|e| format!("Erro ao executar comando: {}", e))?;
-        let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-        let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-        let exit_code = output.status.code().unwrap_or(-1);
-        let duration = start.elapsed().as_millis() as u64;
-
-        Ok(CommandExecutionResult {
-            stdout,
-            stderr,
-            exit_code,
-            success: output.status.success(),
-            execution_time_ms: duration,
-        })
-    }
-
-    #[cfg(not(windows))]
-    {
-        use std::process::Command;
-        let mut cmd = Command::new("sh");
-        cmd.args(&["-c", &command]);
-        if let Some(dir) = working_dir {
-            cmd.current_dir(dir);
-        }
-
-        let output = cmd.output().map_err(|e| format!("Erro ao executar comando: {}", e))?;
-        let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-        let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-        let exit_code = output.status.code().unwrap_or(-1);
-        let duration = start.elapsed().as_millis() as u64;
-
-        Ok(CommandExecutionResult {
-            stdout,
-            stderr,
-            exit_code,
-            success: output.status.success(),
-            execution_time_ms: duration,
-        })
-    }
+        run_with_timeout(cmd, timeout)
     })
     .await
     .map_err(|e| format!("Erro na tarefa de execução do comando: {}", e))?
@@ -520,6 +616,7 @@ async fn execute_system_command(command: String, cwd: Option<String>) -> Result<
 #[tauri::command]
 fn read_local_file(path: String, max_bytes: Option<usize>) -> Result<String, String> {
     let target = resolve_local_user_path(&path);
+    guards::check_path(&target)?;
     if !target.exists() {
         return Err(format!("Arquivo não encontrado: {}", target.display()));
     }
@@ -545,6 +642,7 @@ fn read_local_file(path: String, max_bytes: Option<usize>) -> Result<String, Str
 #[tauri::command]
 fn list_local_directory(path: String) -> Result<Vec<LocalFileInfo>, String> {
     let target = resolve_local_user_path(&path);
+    guards::check_path(&target)?;
     if !target.exists() {
         return Err(format!("Diretório não encontrado: {}", target.display()));
     }
@@ -1119,4 +1217,71 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+
+#[cfg(all(test, windows))]
+mod executor_tests {
+    use super::*;
+
+    fn powershell(command: &str) -> std::process::Command {
+        let mut cmd = std::process::Command::new("powershell.exe");
+        cmd.args(["-NoProfile", "-NonInteractive", "-Command", command]);
+        cmd
+    }
+
+    #[test]
+    fn command_output_is_captured() {
+        let res = run_with_timeout(powershell("Write-Output 'ola'; exit 3"), Duration::from_secs(30)).unwrap();
+        assert_eq!(res.stdout.trim(), "ola");
+        assert_eq!(res.exit_code, 3);
+        assert!(!res.success && !res.timed_out && !res.blocked);
+    }
+
+    #[test]
+    fn slow_command_is_killed_at_the_timeout() {
+        let started = std::time::Instant::now();
+        let res = run_with_timeout(
+            powershell("Write-Output 'antes'; Start-Sleep -Seconds 30; Write-Output 'depois'"),
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        assert!(res.timed_out);
+        assert!(!res.success);
+        assert!(res.stdout.contains("antes") && !res.stdout.contains("depois"));
+        assert!(res.stderr.contains("Tempo limite de 2 s"));
+        assert!(started.elapsed() < Duration::from_secs(15), "não encerrou no tempo limite");
+    }
+
+    #[test]
+    fn destructive_command_is_refused_before_running() {
+        let res = tauri::async_runtime::block_on(execute_system_command(
+            "Remove-Item -Path C:\\ -Recurse -Force".into(),
+            None,
+            None,
+        ))
+        .unwrap();
+        assert!(res.blocked);
+        assert!(res.stderr.starts_with("Segurança:"));
+    }
+
+    #[test]
+    fn power_actions_map_to_real_commands() {
+        assert_eq!(power_command("shutdown").unwrap().1, SHUTDOWN_ARGS);
+        assert_eq!(power_command("RESTART").unwrap().1, RESTART_ARGS);
+        assert_eq!(power_command("lock").unwrap().0, "rundll32.exe");
+        assert!(power_command("sleep").unwrap().1[0].starts_with("powrprof"));
+        assert!(power_command("hibernate_everything").is_err());
+        assert!(power_command("").is_err());
+    }
+
+    #[test]
+    fn file_commands_refuse_protected_paths() {
+        let home = std::env::var("USERPROFILE").unwrap();
+        let secret = format!("{}\\.ssh\\id_rsa", home);
+        assert!(read_local_file(secret.clone(), None).is_err());
+        assert!(write_local_file(format!("{}\\.ssh\\config", home), "x".into()).is_err());
+        assert!(list_local_directory(format!("{}\\.ssh", home)).is_err());
+        assert!(create_local_directory("C:\\Windows\\charlie-teste".into()).is_err());
+    }
 }

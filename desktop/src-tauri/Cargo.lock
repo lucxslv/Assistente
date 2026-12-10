@@ -765,6 +765,7 @@ dependencies = [
 name = "desktop"
 version = "1.0.2"
 dependencies = [
+ "regex",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
