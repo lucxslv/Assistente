@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# yt-dlp embutido no instalador (baixado por scripts/fetch-yt-dlp.mjs)
+src-tauri/binaries/

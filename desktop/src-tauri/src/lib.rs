@@ -8,6 +8,7 @@ use tauri::{
 };
 use reqwest::Client;
 
+pub mod music;
 pub mod system;
 
 #[derive(Serialize, Clone, Copy)]
@@ -985,6 +986,8 @@ pub fn run() {
             system::take_screenshot,
             system::open_path_or_app,
             system::get_local_ip,
+            music::download_music,
+            music::read_music_file,
             start_local_backend,
             // Host Service
             host_register,

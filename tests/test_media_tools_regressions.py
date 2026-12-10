@@ -22,19 +22,16 @@ def test_device_executor_delegates_music_and_rejects_unknown_tools():
     assert "processado no dispositivo" not in source
 
 
-def test_media_executor_uses_real_vlc_ytdlp_and_pid_lifecycle():
+def test_media_executor_plays_in_the_app_without_external_programs():
+    """Música toca num <audio> do WebView; nada de vlc.exe nem yt-dlp do PATH."""
     source = (ROOT / "desktop/src/services/mediaExecutor.ts").read_text(encoding="utf-8")
 
-    assert "ytsearch1:" in source
-    assert "--dump-single-json" in source
-    assert "vlc.exe" in source
-    assert "C:/Program Files/VideoLAN/VLC/vlc.exe" in source
-    assert "$path; exit 0" in source  # não deixa Get-Command ausente transformar um VLC encontrado em erro
-    assert "Start-Process" in source
-    assert "Get-Process" in source
-    assert "Stop-Process" in source
-    assert "charlie_music_vlc_pid" in source
-    assert "charlie_music_volume" in source
+    assert 'invoke<MusicTrack>("download_music"' in source
+    assert 'invoke<ArrayBuffer>("read_music_file"' in source
+    assert "new Audio()" in source
+    assert "URL.revokeObjectURL" in source
+    for gone in ("vlc.exe", "Start-Process", "execute_system_command", "send_media_key", "set_system_volume"):
+        assert gone not in source, gone
     for function in (
         "export async function playMusic",
         "export async function pauseMusic",
@@ -45,18 +42,23 @@ def test_media_executor_uses_real_vlc_ytdlp_and_pid_lifecycle():
         assert function in source
 
 
-def test_vlc_is_headless_and_does_not_fragment_user_agent_into_inputs():
-    source = (ROOT / "desktop/src/services/mediaExecutor.ts").read_text(encoding="utf-8")
+def test_yt_dlp_is_bundled_and_pinned():
+    import json
 
-    assert '"--intf=dummy"' in source
-    assert '"--dummy-quiet"' in source
-    assert '"--play-and-exit"' in source
-    assert "-WindowStyle Hidden" in source
-    assert "--http-user-agent" not in source
-    assert "media.userAgent" not in source
-    # Opções Qt/diálogo recarregam a interface gráfica nesta instalação do VLC.
-    assert "--no-qt-privacy-ask" not in source
-    assert "--no-error-dialogs" not in source
+    conf = json.loads((ROOT / "desktop/src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
+    assert "binaries/yt-dlp" in conf["bundle"]["externalBin"]
+    assert "fetch:yt-dlp" in conf["build"]["beforeBuildCommand"]
+    assert "fetch:yt-dlp" in conf["build"]["beforeDevCommand"]
+
+    fetch = (ROOT / "desktop/scripts/fetch-yt-dlp.mjs").read_text(encoding="utf-8")
+    assert 'const VERSION = "' in fetch and 'const SHA256 = "' in fetch
+    assert "TAURI_ENV_TARGET_TRIPLE" in fetch
+
+    music = (ROOT / "desktop/src-tauri/src/music.rs").read_text(encoding="utf-8")
+    assert "--max-downloads" in music and "101" in music  # 101 = parou de propósito
+    assert "starts_with(&dir)" in music  # read_music_file só lê a pasta de música
+    lib = (ROOT / "desktop/src-tauri/src/lib.rs").read_text(encoding="utf-8")
+    assert "music::download_music" in lib and "music::read_music_file" in lib
 
 
 def test_host_marks_textual_tool_failures_as_errors():
