@@ -562,8 +562,11 @@ export async function sendChatMessageStream(
   // Refresh presence on user action so a throttled/transient heartbeat does
   // not make the backend reject the next DEVICE tool as host_offline.
   try {
-    const { refreshHostPresence } = await import("./hostService");
+    const { refreshHostPresence, getActiveHostId } = await import("./hostService");
     await refreshHostPresence();
+    // Ferramentas do PC devem rodar neste computador, não em outro PC da mesma conta.
+    const hostId = getActiveHostId();
+    if (hostId) payload.host_id = hostId;
   } catch {
     // The chat request still handles network failures normally.
   }

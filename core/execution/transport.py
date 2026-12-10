@@ -19,7 +19,9 @@ class ExecutorTransport(Protocol):
         """Retorna lista de hosts disponíveis para o usuário."""
         ...
     
-    async def execute(self, call: "ToolCall", user_id: str, timeout: float = 15.0) -> "ToolResult":
+    async def execute(
+        self, call: "ToolCall", user_id: str, timeout: float = 15.0, target_host_id: "str | None" = None
+    ) -> "ToolResult":
         """Executa uma chamada de ferramenta e retorna o resultado."""
         ...
 

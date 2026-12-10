@@ -8,6 +8,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
+    "fetch:yt-dlp": "node scripts/fetch-yt-dlp.mjs",
     "build:installer": "tauri build --bundles nsis"
   },
   "dependencies": {

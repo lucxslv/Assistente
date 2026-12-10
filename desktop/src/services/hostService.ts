@@ -174,6 +174,15 @@ export function getHostConfig(): HostConfig | null {
   return hostConfig;
 }
 
+/**
+ * Id deste computador como host, enquanto o serviço de host está ativo. Vai junto com
+ * cada mensagem do chat para a nuvem executar as ferramentas do PC aqui, e não no
+ * primeiro computador da conta que estiver online.
+ */
+export function getActiveHostId(): string | null {
+  return isPolling && hostConfig?.hostId ? hostConfig.hostId : null;
+}
+
 /** Issue a revocable host credential that does not expire with the user JWT. */
 async function mintHostCredential(): Promise<void> {
   if (!hostConfig?.userToken) throw new Error("User token not available");
@@ -307,7 +316,9 @@ async function pollForTools(): Promise<void> {
   isClaimPollInFlight = true;
 
   try {
-    const res = await fetch(hostApiUrl(`${HOST_ROUTES.pendingCalls}?limit=10`), {
+    // Só as calls endereçadas a este host: sem o filtro, outro PC da conta pegava a ação.
+    const query = `limit=10&host_id=${encodeURIComponent(hostConfig.hostId || "")}`;
+    const res = await fetch(hostApiUrl(`${HOST_ROUTES.pendingCalls}?${query}`), {
       method: "GET",
       headers: hostAuthHeaders(),
       signal: AbortSignal.timeout(10000),

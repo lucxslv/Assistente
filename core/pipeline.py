@@ -236,6 +236,7 @@ class AssistantPipeline:
         images: list[dict] | None = None,
         cancel_event: Any = None,
         request_id: str | None = None,
+        origin_host_id: str | None = None,
     ) -> AsyncGenerator[StreamEvent, None]:
         """Executa o pipeline em modo streaming, emitindo tokens e eventos em tempo real."""
         import inspect
@@ -804,7 +805,9 @@ class AssistantPipeline:
                 # DEVICE usa o transporte; CLOUD/HOME executam no registry.
                 try:
                     if scope_enum == ToolScope.DEVICE:
-                        result = await transport.execute(tool_call, uid, timeout=15.0)
+                        # origin_host_id = o computador que enviou a mensagem: a ação roda nele.
+                        target = {"target_host_id": origin_host_id} if origin_host_id else {}
+                        result = await transport.execute(tool_call, uid, timeout=15.0, **target)
                         res = result.output
                         tool_status = result.status
                         duration_ms = result.duration_ms
