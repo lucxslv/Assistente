@@ -15,6 +15,12 @@ except Exception:
 
 logger = logging.getLogger(__name__)
 
+# Mensagem honesta quando a máquina não tem o VLC (ou o python-vlc não acha a libvlc).
+VLC_UNAVAILABLE = (
+    "Não consigo tocar música neste computador: o VLC não está instalado ou não foi encontrado. "
+    "Instale o VLC (64 bits) e reinicie o Charlie."
+)
+
 
 class MediaManager:
     """Gerenciador Singleton do VLC Player para controle de música em background."""
@@ -49,7 +55,13 @@ class MediaManager:
             self._user_volume = 100
             self._is_ducking = False
         
+    @property
+    def available(self) -> bool:
+        return self.player is not None
+
     def _apply_volume(self):
+        if not self.available:
+            return
         if self._is_ducking:
             self.player.audio_set_volume(int(self._user_volume * 0.2))  # 20% do volume original
         else:
@@ -62,6 +74,8 @@ class MediaManager:
 
     async def play(self, query: str) -> str:
         """Busca o áudio no YouTube e toca via VLC."""
+        if not self.available:
+            return VLC_UNAVAILABLE
         ydl_opts = {
             'format': 'bestaudio/best',
             'noplaylist': True,
@@ -117,14 +131,20 @@ class MediaManager:
             return f"Erro ao tentar tocar a música: {e}"
 
     def pause(self) -> str:
+        if not self.available:
+            return VLC_UNAVAILABLE
         self.player.set_pause(1)
         return "Música pausada."
 
     def resume(self) -> str:
+        if not self.available:
+            return VLC_UNAVAILABLE
         self.player.play()
         return "Música retomada."
         
     def stop(self) -> str:
+        if not self.available:
+            return VLC_UNAVAILABLE
         self.player.stop()
         return "Música parada."
 
@@ -136,6 +156,8 @@ class MediaManager:
             
         level = max(0, min(100, level))
         self._user_volume = level
+        if not self.available:
+            return VLC_UNAVAILABLE
         self._apply_volume()
         return f"Volume ajustado para {level}%."
 

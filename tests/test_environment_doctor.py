@@ -195,3 +195,20 @@ def test_empty_database_url_fails_fast_instead_of_trying_localhost(monkeypatch):
     monkeypatch.setattr(psycopg, "connect", _should_not_connect)
     with pytest.raises(DatabaseNotConfigured):
         open_sync_connection("")
+
+
+def test_music_tools_answer_honestly_without_vlc(monkeypatch):
+    """Sem VLC (como no runner do CI), o player avisa em vez de quebrar."""
+    from tools.media_player import VLC_UNAVAILABLE, media_manager
+
+    monkeypatch.setattr(media_manager, "player", None)
+    media_manager.set_ducking(True)  # não pode lançar AttributeError
+    media_manager.set_ducking(False)
+
+    assert media_manager.pause() == VLC_UNAVAILABLE
+    assert media_manager.set_volume(40) == VLC_UNAVAILABLE
+    assert asyncio.run(media_manager.play("qualquer")) == VLC_UNAVAILABLE
+
+    monkeypatch.setattr(doctor, "_media_info", lambda: {"vlc": False})
+    codes = {w["code"] for w in doctor.collect_environment(include_folders=False)["warnings"]}
+    assert "vlc_missing" in codes
