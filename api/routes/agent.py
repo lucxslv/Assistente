@@ -199,7 +199,8 @@ async def resolve_permission(
     from brain.agent.governance import permission_gate
     user_name = (user or {}).get("name") or "Usuário"
     uid = str(user.get("id")) if user and user.get("id") != "local-loopback" else None
-    success = permission_gate.resolve_permission(
+    # A aprovação pode estar esperando em outra instância da Vercel: resolve pelo banco.
+    success = await permission_gate.resolve_permission_anywhere(
         permission_id=permission_id,
         approved=req.approved,
         user_name=user_name,
