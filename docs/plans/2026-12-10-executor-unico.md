@@ -40,7 +40,7 @@ O LLM conhece 22 ferramentas de escopo `DEVICE`. Como cada lado as implementa:
 | `create_folder` | `file_explorer.create_folder` | Rust `create_local_directory` | Resolvedores de pasta diferentes (OneDrive, idioma) |
 | `execute_command` / `run_command` | `system_control`, **timeout de 30 s** | Rust `execute_system_command` | Rust **sem timeout**: um comando travado prende o host |
 | `manage_application` | abrir e fechar | só **abrir** | Fechar devolve "não suportada" |
-| `system_power_action` | desligar, suspender, bloquear | sempre **bloqueia a tela** | **Bug:** pedir para desligar bloqueia a tela e responde como se tivesse feito |
+| `system_power_action` | bloquear, suspender, desligar, reiniciar | sempre **bloqueia a tela** | **Bug:** pedir para desligar ou reiniciar bloqueia a tela e responde como se tivesse feito |
 | `set_system_volume` | `level` e `mute` | Rust `set_system_volume` | **Ignora `mute`** |
 | `take_screenshot` | `automation` (pyautogui) | Rust `take_screenshot` | Formatos de retorno diferentes |
 | `press_key` | `automation` (pyautogui) | — | **Falta no Desktop** |
@@ -100,7 +100,7 @@ Cada etapa é um PR pequeno e entregável sozinho.
 
 | # | Etapa | Entrega | Depende de |
 |---|---|---|---|
-| E0 | **Correções urgentes no executor atual** | `system_power_action` com as ações reais (desligar, suspender, bloquear) (ou erro honesto); timeout nos comandos Rust; lista de caminhos protegidos no Rust | — |
+| E0 | **Correções urgentes no executor atual** | `system_power_action` com as quatro ações do contrato (`lock`, `sleep`, `shutdown`, `restart`) e erro honesto para qualquer outra; timeout nos comandos Rust; lista de caminhos protegidos no Rust | — |
 | E1 | **Contrato único** | `device-tools.json`; registro Python e `hostService` lendo dele; teste de cobertura no CI | — |
 | E2 | **Resolvedor de pastas único (Rust)** | Known Folders do Windows; caminho vazio com o mesmo padrão; o Python deixa de resolver pastas para ações no PC | E1 |
 | E3 | **Completar o executor** | Processos em segundo plano, `press_key`, `type_text`, fechar aplicativo, intervalo de linhas no `read_file`, `mute` | E1 |
