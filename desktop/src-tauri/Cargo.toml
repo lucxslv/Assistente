@@ -1,6 +1,6 @@
 [package]
 name = "desktop"
-version = "1.0.1"
+version = "1.0.2"
 description = "Charlie Desktop App"
 authors = ["Lucas da Silva Costa"]
 edition = "2021"
