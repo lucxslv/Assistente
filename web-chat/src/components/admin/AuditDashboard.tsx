@@ -303,7 +303,7 @@ export const AuditDashboard: React.FC<AuditDashboardProps> = ({ onBackToChat }) 
       {/* Top Header Bar */}
       <header className="min-h-[56px] border-b border-white/[0.06] bg-[#161618] px-4 sm:px-6 flex items-center justify-between flex-shrink-0 z-10">
         <div className="flex items-center gap-3">
-          <button
+          <button type="button"
             onClick={onBackToChat}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] active:bg-white/[0.12] border border-white/[0.08] text-xs font-medium text-[#E5E7EB] hover:text-white transition-colors cursor-pointer"
             title="Voltar para a conversa"
@@ -334,7 +334,7 @@ export const AuditDashboard: React.FC<AuditDashboardProps> = ({ onBackToChat }) 
 
         {/* Header Right Actions */}
         <div className="flex items-center gap-2">
-          <button
+          <button type="button"
             onClick={() => {
               loadMetrics();
               loadUsersDirectory();
@@ -354,7 +354,7 @@ export const AuditDashboard: React.FC<AuditDashboardProps> = ({ onBackToChat }) 
           </button>
 
           <div className="flex items-center gap-1">
-            <button
+            <button type="button"
               onClick={() => handleExport('csv')}
               disabled={isExporting}
               className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 text-xs font-medium text-emerald-300 transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
@@ -364,7 +364,7 @@ export const AuditDashboard: React.FC<AuditDashboardProps> = ({ onBackToChat }) 
               <span className="hidden sm:inline">CSV</span>
             </button>
 
-            <button
+            <button type="button"
               onClick={() => handleExport('json')}
               disabled={isExporting}
               className="px-2.5 sm:px-3 py-1.5 rounded-full bg-white text-black hover:bg-white/90 text-xs font-medium transition-colors cursor-pointer/10 hover:bg-primary/20 border border-primary/20 text-xs font-medium text-primary transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
@@ -460,7 +460,7 @@ export const AuditDashboard: React.FC<AuditDashboardProps> = ({ onBackToChat }) 
         {/* Navigation Tabs */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-3">
           <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-[14px] bg-[#1E1E20] border border-white/[0.08]">
-            <button
+            <button type="button"
               onClick={() => setActiveTab('users')}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer flex items-center gap-1.5 ${
                 activeTab === 'users'
@@ -472,7 +472,7 @@ export const AuditDashboard: React.FC<AuditDashboardProps> = ({ onBackToChat }) 
               <span>Gestão de Usuários</span>
             </button>
 
-            <button
+            <button type="button"
               onClick={() => setActiveTab('diagnostics')}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer flex items-center gap-1.5 ${
                 activeTab === 'diagnostics'
@@ -484,7 +484,7 @@ export const AuditDashboard: React.FC<AuditDashboardProps> = ({ onBackToChat }) 
               <span>Consumo & Diagnóstico Técnico</span>
             </button>
 
-            <button
+            <button type="button"
               onClick={() => setActiveTab('quality')}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer flex items-center gap-1.5 ${
                 activeTab === 'quality'
@@ -496,7 +496,7 @@ export const AuditDashboard: React.FC<AuditDashboardProps> = ({ onBackToChat }) 
               <span>Avaliação de Qualidade (👍/👎)</span>
             </button>
 
-            <button
+            <button type="button"
               onClick={() => setActiveTab('controls')}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer flex items-center gap-1.5 ${
                 activeTab === 'controls'
@@ -508,7 +508,7 @@ export const AuditDashboard: React.FC<AuditDashboardProps> = ({ onBackToChat }) 
               <span>Controles Operacionais</span>
             </button>
 
-            <button
+            <button type="button"
               onClick={() => setActiveTab('raw_logs')}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer flex items-center gap-1.5 ${
                 activeTab === 'raw_logs'
@@ -529,7 +529,7 @@ export const AuditDashboard: React.FC<AuditDashboardProps> = ({ onBackToChat }) 
               <AlertCircle className="w-4 h-4 flex-shrink-0" />
               <span>{error}</span>
             </div>
-            <button onClick={() => setError(null)} className="text-red-300 hover:text-white text-[11px] underline">
+            <button type="button" onClick={() => setError(null)} className="text-red-300 hover:text-white text-[11px] underline">
               Fechar
             </button>
           </div>
@@ -638,7 +638,7 @@ export const AuditDashboard: React.FC<AuditDashboardProps> = ({ onBackToChat }) 
 
                 {selectedUserObj && (
                   <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
-                    <button
+                    <button type="button"
                       onClick={() => {
                         setQuotaModalUser(selectedUserObj);
                         setQuotaForm({
@@ -653,7 +653,7 @@ export const AuditDashboard: React.FC<AuditDashboardProps> = ({ onBackToChat }) 
                       <span>Ajustar Cota</span>
                     </button>
 
-                    <button
+                    <button type="button"
                       onClick={() => handleToggleSuspendUser(selectedUserObj)}
                       disabled={isUpdatingUser}
                       className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${
@@ -675,7 +675,7 @@ export const AuditDashboard: React.FC<AuditDashboardProps> = ({ onBackToChat }) 
                       )}
                     </button>
 
-                    <button
+                    <button type="button"
                       onClick={() => handleExport('csv', selectedUserObj.user_email)}
                       disabled={isExporting}
                       className="px-2.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs text-[#E5E7EB] hover:text-white transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
@@ -748,7 +748,7 @@ export const AuditDashboard: React.FC<AuditDashboardProps> = ({ onBackToChat }) 
                                   <span>{formatTimeOnly(msg.created_at)}</span>
                                   <span>•</span>
                                   <span>{msg.prompt_tokens} tokens</span>
-                                  <button
+                                  <button type="button"
                                     onClick={() => handleCopyText(msg.user_prompt, `p_${msg.id}`)}
                                     className="p-1 rounded hover:bg-white/[0.06] text-[#9CA3AF] hover:text-white cursor-pointer"
                                   >
@@ -776,7 +776,7 @@ export const AuditDashboard: React.FC<AuditDashboardProps> = ({ onBackToChat }) 
                                   <span className="text-emerald-400 font-semibold">{formatUSD(msg.cost_usd)}</span>
                                   <span>•</span>
                                   <span>{msg.completion_tokens} tokens</span>
-                                  <button
+                                  <button type="button"
                                     onClick={() => handleCopyText(msg.model_response, `r_${msg.id}`)}
                                     className="p-1 rounded hover:bg-white/[0.06] text-[#9CA3AF] hover:text-white cursor-pointer"
                                   >
@@ -1245,7 +1245,7 @@ export const AuditDashboard: React.FC<AuditDashboardProps> = ({ onBackToChat }) 
                           {item.user_prompt}
                         </td>
                         <td className="py-3 text-center whitespace-nowrap">
-                          <button
+                          <button type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               setSelectedLog(item);
@@ -1270,7 +1270,7 @@ export const AuditDashboard: React.FC<AuditDashboardProps> = ({ onBackToChat }) 
                 </span>
 
                 <div className="flex items-center gap-1.5">
-                  <button
+                  <button type="button"
                     onClick={() => {
                       const prev = Math.max(1, page - 1);
                       setPage(prev);
@@ -1282,7 +1282,7 @@ export const AuditDashboard: React.FC<AuditDashboardProps> = ({ onBackToChat }) 
                     <ChevronLeft className="w-4 h-4" />
                   </button>
 
-                  <button
+                  <button type="button"
                     onClick={() => {
                       const next = Math.min(totalPages, page + 1);
                       setPage(next);

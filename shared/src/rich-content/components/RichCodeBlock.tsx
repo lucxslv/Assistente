@@ -68,7 +68,7 @@ export const RichCodeBlock: React.FC<CodeBlockData> = ({
         <button
           type="button"
           onClick={handleCopy}
-          className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] text-[#9CA3AF] transition-all hover:text-white active:scale-95 active:bg-white/[0.1]"
+          className="tap flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] text-[#9CA3AF] transition-all hover:text-white active:scale-95 active:bg-white/[0.1]"
           title="Copiar código"
           aria-label="Copiar código para a área de transferência"
         >

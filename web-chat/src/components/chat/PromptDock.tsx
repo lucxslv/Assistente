@@ -169,7 +169,7 @@ export const PromptDock: React.FC<PromptDockProps> = ({
       return;
     }
     const trimmed = value.trim();
-    if (!trimmed && attachments.length === 0) return;
+    if (disabled || (!trimmed && attachments.length === 0)) return;
     hapticFeedback.light();
     onSend(trimmed, attachments);
     setAttachments([]);
@@ -210,12 +210,12 @@ export const PromptDock: React.FC<PromptDockProps> = ({
       )}
     >
       {validationError && (
-        <div className="mb-2 px-3 py-2 rounded-[12px] bg-amber-500/10 border border-amber-500/15 text-xs text-amber-300 flex items-center justify-between">
+        <div role="alert" className="mb-2 px-3 py-2 rounded-[12px] bg-amber-500/10 border border-amber-500/15 text-xs text-amber-300 flex items-center justify-between">
           <span className="flex items-center gap-2">
             <AlertCircle className="w-3.5 h-3.5 shrink-0" />
             {validationError}
           </span>
-          <button onClick={() => setValidationError(null)} className="p-1 hover:text-white cursor-pointer">
+          <button type="button" onClick={() => setValidationError(null)} className="tap flex items-center justify-center p-1 hover:text-white cursor-pointer" aria-label="Fechar aviso">
             <X className="w-3 h-3" />
           </button>
         </div>
@@ -231,12 +231,12 @@ export const PromptDock: React.FC<PromptDockProps> = ({
       >
         <FilePreview attachments={attachments} onRemove={handleRemoveAttachment} />
 
-        <div className="flex items-end gap-3 px-4 py-3">
+        <div className="flex items-end gap-2 sm:gap-3 px-2.5 sm:px-4 py-1.5 sm:py-3">
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
             disabled={disabled || isStreaming}
-            className="w-9 h-9 shrink-0 rounded-xl flex items-center justify-center text-white/60 hover:text-white/90 transition-colors disabled:opacity-40 cursor-pointer"
+            className="w-11 h-11 sm:w-9 sm:h-9 -ml-1.5 sm:ml-0 shrink-0 rounded-xl flex items-center justify-center text-white/60 hover:text-white/90 hover:bg-white/[0.04] active:scale-95 transition disabled:opacity-40 cursor-pointer"
             title="Anexar imagem ou arquivo (máx. 10MB)"
             aria-label="Anexar imagem ou arquivo"
           >
@@ -262,7 +262,8 @@ export const PromptDock: React.FC<PromptDockProps> = ({
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
             onFocus={handleFocus}
-            disabled={disabled}
+            enterKeyHint="send"
+            aria-label="Mensagem para o Charlie"
             placeholder={isStreaming ? 'Charlie está respondendo...' : 'Envie uma mensagem para o Charlie...'}
             className="flex-1 max-h-[140px] sm:max-h-[180px] min-h-[44px] py-[10px] bg-transparent text-white placeholder:text-white/50 text-[15px] sm:text-sm resize-none focus:outline-none leading-relaxed"
           />
@@ -271,7 +272,7 @@ export const PromptDock: React.FC<PromptDockProps> = ({
             <button
               type="button"
               onClick={onStop}
-              className="w-9 h-9 shrink-0 rounded-full bg-white text-black flex items-center justify-center cursor-pointer"
+              className="w-11 h-11 sm:w-9 sm:h-9 shrink-0 rounded-full bg-white text-black flex items-center justify-center active:scale-95 transition cursor-pointer"
               title="Interromper geração"
               aria-label="Interromper geração"
             >
@@ -282,7 +283,7 @@ export const PromptDock: React.FC<PromptDockProps> = ({
               type="button"
               onClick={handleSend}
               disabled={disabled || !canSend}
-              className={`w-9 h-9 shrink-0 rounded-full flex items-center justify-center transition-colors ${
+              className={`w-11 h-11 sm:w-9 sm:h-9 shrink-0 rounded-full flex items-center justify-center transition active:scale-95 ${
                 canSend ? 'bg-white text-black hover:bg-white/90 cursor-pointer' : 'bg-white/[0.08] text-white/30 cursor-not-allowed'
               }`}
               title="Enviar mensagem [Enter]"

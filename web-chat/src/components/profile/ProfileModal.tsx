@@ -54,6 +54,15 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     }
   }, [isOpen, user]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
   if (!isOpen || !user) return null;
 
   const handleImageSelect = (
@@ -162,11 +171,14 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-md p-3 sm:p-4 animate-fade-in"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-md sm:p-4 animate-fade-in overscroll-contain"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg rounded-2xl bg-[#0E0F12] border border-white/[0.08] shadow-2xl overflow-hidden flex flex-col max-h-[92dvh]"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Perfil do usuário"
+        className="w-full sm:max-w-lg rounded-t-[20px] sm:rounded-2xl bg-[#0E0F12] border border-white/[0.08] shadow-2xl overflow-hidden flex flex-col max-h-[calc(var(--app-height,100dvh)-24px)] sm:max-h-[92dvh] animate-sheet-up sm:animate-slide-up pb-[env(safe-area-inset-bottom,0px)] sm:pb-0"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Modal Bar */}
@@ -178,7 +190,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#9CA3AF] hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+            className="tap -mr-2 w-9 h-9 flex items-center justify-center rounded-lg text-[#9CA3AF] hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
             aria-label="Fechar modal de perfil"
           >
             <X className="w-4 h-4" />
@@ -387,14 +399,14 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] text-xs font-medium text-[#D1D5DB] transition-colors cursor-pointer"
+                className="tap px-4 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] text-xs font-medium text-[#D1D5DB] transition-colors cursor-pointer"
               >
                 Cancelar
               </button>
               <button
                 type="submit"
                 disabled={isSaving}
-                className="px-4 py-2 rounded-xl bg-primary hover:bg-primary/90 text-xs font-semibold text-white shadow-glow-sm transition-all disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
+                className="tap px-4 py-2 rounded-xl bg-white text-black hover:bg-white/90 text-xs font-semibold transition-all disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5"
               >
                 <Check className="w-3.5 h-3.5" />
                 <span>{isSaving ? 'Salvando...' : 'Salvar Perfil'}</span>

@@ -31,6 +31,17 @@
   --warning: #F59E0B;
   --danger: #EF4444;
 
+  /* Redesign "console de instrumento" */
+  --ink-0: #0C0C0E;   /* trilho da janela */
+  --ink-1: #111113;   /* sidebar */
+  --ink-2: #151517;   /* palco principal */
+  --ink-3: #1B1B1E;   /* superfícies */
+  --ink-4: #232327;   /* superfícies elevadas / hover */
+  --hairline: rgba(255, 255, 255, 0.06);
+  --hairline-strong: rgba(255, 255, 255, 0.1);
+  --signal: #8B7CFF;  /* violeta da marca usado como "sinal" de estado */
+  --signal-dim: rgba(139, 124, 255, 0.14);
+
   --radius-sm: 10px;
   --radius-md: 14px;
   --radius-lg: 18px;
@@ -54,6 +65,7 @@ html, body, #root {
   width: 100%;
   max-width: 100vw;
   overflow: hidden;
+  overflow-x: hidden;
   overscroll-behavior: none;
   position: fixed;
   inset: 0;
@@ -62,7 +74,8 @@ html, body, #root {
 body {
   margin: 0;
   padding: 0;
-  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: Geist, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-feature-settings: "ss01", "cv11";
   background-color: var(--window-bg);
   color: var(--text-primary);
   height: 100vh;
@@ -96,3 +109,66 @@ html.spotlight-window, body.spotlight-window, #root.spotlight-window {
 @keyframes fadeIn { from { opacity:0; } to { opacity:1; } }
 @keyframes slideUp { from { opacity:0; transform: translateY(8px); } to { opacity:1; transform: translateY(0); } }
 @keyframes shimmer { 0% { background-position:-200% 0; } 100% { background-position:200% 0; } }
+
+@keyframes rise { from { opacity:0; transform: translateY(10px); } to { opacity:1; transform: translateY(0); } }
+
+/* Listas verticais nunca geram rolagem horizontal; espaço da barra reservado (sem "pulos"). */
+.overflow-y-auto { overflow-x: hidden; }
+.scroll-stable { scrollbar-gutter: stable; }
+
+/* Texto selecionável onde importa (mensagens, código) */
+.selectable { user-select: text; }
+
+/* Foco visível apenas para teclado */
+:focus { outline: none; }
+:focus-visible {
+  outline: 2px solid rgba(139, 124, 255, 0.7);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+/* Alvos de toque (Windows com tela touch / tablets) */
+@media (pointer: coarse) {
+  .tap { min-width: 44px; min-height: 44px; }
+  .touch-visible { opacity: 1 !important; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Textura de grão sutil (SVG inline, sem rede) para dar profundidade ao palco */
+.grain::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.035;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  z-index: 0;
+}
+
+/* Skeleton com dimensões fixas */
+.skeleton {
+  background: linear-gradient(90deg, rgba(255,255,255,0.035) 25%, rgba(255,255,255,0.075) 37%, rgba(255,255,255,0.035) 63%);
+  background-size: 400% 100%;
+  animation: shimmer 1.4s ease infinite;
+  border-radius: 8px;
+}
+
+/* Rótulo técnico em mono (metadados, seções) */
+.label-mono {
+  font-family: "Geist Mono", "JetBrains Mono", ui-monospace, monospace;
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* Prosa das respostas do assistente: medida confortável de leitura */
+.prose-charlie { font-size: 14.5px; line-height: 1.7; }

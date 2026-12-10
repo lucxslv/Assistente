@@ -1,15 +1,16 @@
-﻿import React, { useState, useMemo } from "react";
+﻿import React, { useState, useMemo, useEffect, useRef } from "react";
 import {
   Trash2,
-  Edit2,
-  Check,
+  Pencil,
   X,
   Search,
-  MoreHorizontal,
   Keyboard,
-  User,
   Plus,
   Smartphone,
+  MessageSquare,
+  Zap,
+  ChevronRight,
+  Command,
 } from "lucide-react";
 import { Thread } from "../types";
 import { SystemStatus, LocalSystemMetrics, UserProfile } from "../services/api";
@@ -21,7 +22,7 @@ interface SidebarProps {
   onSelectThread: (id: string) => void;
   onOpenMobilePair?: () => void;
   onNewThread: () => void;
-  onDeleteThread: (id: string, e: React.MouseEvent) => void;
+  onDeleteThread: (id: string) => void;
   onRenameThread?: (id: string, newName: string) => void;
   onOpenSettings: () => void;
   onOpenShortcuts?: () => void;
@@ -37,10 +38,23 @@ interface SidebarProps {
   onNewAgentMission?: () => void;
 }
 
-interface ThreadGroup {
-  title: string;
-  threads: Thread[];
-}
+const clampPct = (n: number) => Math.min(100, Math.max(0, Math.round(n)));
+
+const groupThreads = (threads: Thread[]) => {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const buckets: Array<{ title: string; from: number; threads: Thread[] }> = [
+    { title: "Hoje", from: today, threads: [] },
+    { title: "Ontem", from: today - 86400000, threads: [] },
+    { title: "Últimos 7 dias", from: today - 7 * 86400000, threads: [] },
+    { title: "Anteriores", from: -Infinity, threads: [] },
+  ];
+  threads.forEach((t) => {
+    const ts = t.updatedAt || t.createdAt ? new Date((t.updatedAt || t.createdAt) as string).getTime() : now.getTime();
+    (buckets.find((b) => ts >= b.from) || buckets[3]).threads.push(t);
+  });
+  return buckets.filter((b) => b.threads.length > 0);
+};
 
 export const Sidebar: React.FC<SidebarProps> = ({
   threads,
@@ -64,341 +78,323 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onNewAgentMission,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
-  const [isSearching, setIsSearching] = useState(false);
   const [editingThreadId, setEditingThreadId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
-  const {
-    session: agentSession,
-    history: agentHistory,
-    loadSession,
-    deleteHistorySession,
-  } = useAgentRuntime();
+  const { session: agentSession, history: agentHistory, loadSession, deleteHistorySession } = useAgentRuntime();
 
-  // Status de conexão e atividade
-  const getStatusText = () => {
-    if (!isConnected) return "Offline";
-    if (systemStatus?.status === "executing_tool") return systemStatus.active_tool || "Executando...";
-    if (systemStatus?.status === "thinking") return "Pensando...";
-    if (systemStatus?.status === "speaking") return "Falando...";
-    return "Online";
-  };
+  // Ctrl+F foca a busca (antes era só anunciado na interface)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        if (activeView !== "chat") onSelectView("chat");
+        requestAnimationFrame(() => {
+          searchRef.current?.focus();
+          searchRef.current?.select();
+        });
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [activeView, onSelectView]);
 
-  // Hardware Telemetry
-  const cpuPercent = Math.min(
-    100,
-    Math.max(
-      0,
-      Math.round(localMetrics?.cpu_percent ?? systemStatus?.host?.cpu_percent ?? 0)
-    )
-  );
+  const statusText = !isConnected
+    ? "offline"
+    : systemStatus?.status === "executing_tool"
+    ? systemStatus.active_tool || "executando"
+    : systemStatus?.status === "thinking"
+    ? "pensando"
+    : systemStatus?.status === "speaking"
+    ? "falando"
+    : "online";
+  const isBusy = isConnected && ["executing_tool", "thinking", "speaking"].includes(systemStatus?.status || "");
 
-  const ramUsedGb = (
-    localMetrics?.memory_used_gb ?? (systemStatus?.host?.memory_used_mb ?? 0) / 1024
-  ).toFixed(1);
+  const cpuPercent = clampPct(localMetrics?.cpu_percent ?? systemStatus?.host?.cpu_percent ?? 0);
+  const ramUsedGb = (localMetrics?.memory_used_gb ?? (systemStatus?.host?.memory_used_mb ?? 0) / 1024).toFixed(1);
+  const ramTotalGb = (localMetrics?.memory_total_gb ?? (systemStatus?.host?.memory_total_mb ?? 0) / 1024).toFixed(1);
+  const ramPercent = clampPct(localMetrics?.memory_percent ?? systemStatus?.host?.memory_percent ?? 0);
 
-  const ramTotalGb = (
-    localMetrics?.memory_total_gb ?? (systemStatus?.host?.memory_total_mb ?? 0) / 1024
-  ).toFixed(1);
-
-  const ramPercent = Math.min(
-    100,
-    Math.max(
-      0,
-      Math.round(
-        localMetrics?.memory_percent ?? systemStatus?.host?.memory_percent ?? 0
-      )
-    )
-  );
-
-  // Filtro de busca de conversas
   const filteredThreads = useMemo(() => {
-    if (!searchQuery.trim()) return threads;
-    const q = searchQuery.toLowerCase();
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return threads;
     return threads.filter((t) => (t.name || "Conversa sem título").toLowerCase().includes(q));
   }, [threads, searchQuery]);
+  const groups = useMemo(() => groupThreads(filteredThreads), [filteredThreads]);
 
-  // Agrupamento temporal para Chat
-  const groupedThreads = useMemo(() => {
-    const now = new Date();
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    const yesterdayStart = todayStart - 86400000;
-    const last7DaysStart = todayStart - 7 * 86400000;
-
-    const groups: { [key: string]: Thread[] } = {
-      Hoje: [],
-      Ontem: [],
-      "Últimos 7 dias": [],
-      Anteriores: [],
-    };
-
-    filteredThreads.forEach((t) => {
-      const threadDate = t.createdAt ? new Date(t.createdAt).getTime() : now.getTime();
-      if (threadDate >= todayStart) {
-        groups["Hoje"].push(t);
-      } else if (threadDate >= yesterdayStart) {
-        groups["Ontem"].push(t);
-      } else if (threadDate >= last7DaysStart) {
-        groups["Últimos 7 dias"].push(t);
-      } else {
-        groups["Anteriores"].push(t);
-      }
-    });
-
-    const result: ThreadGroup[] = [];
-    if (groups["Hoje"].length > 0) result.push({ title: "Hoje", threads: groups["Hoje"] });
-    if (groups["Ontem"].length > 0) result.push({ title: "Ontem", threads: groups["Ontem"] });
-    if (groups["Últimos 7 dias"].length > 0)
-      result.push({ title: "Últimos 7 dias", threads: groups["Últimos 7 dias"] });
-    if (groups["Anteriores"].length > 0)
-      result.push({ title: "Anteriores", threads: groups["Anteriores"] });
-
-    return result;
-  }, [filteredThreads]);
-
-  const handleStartRename = (thread: Thread, e: React.MouseEvent) => {
-    e.stopPropagation();
+  const startRename = (thread: Thread) => {
+    if (!onRenameThread) return;
     setEditingThreadId(thread.id);
     setEditingName(thread.name || "Nova conversa");
   };
-
-  const handleSaveRename = (threadId: string, e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (editingName.trim() && onRenameThread) {
-      onRenameThread(threadId, editingName.trim());
-    }
+  const commitRename = (threadId: string) => {
+    const name = editingName.trim();
+    const current = threads.find((t) => t.id === threadId)?.name;
+    if (name && onRenameThread && name !== current) onRenameThread(threadId, name);
     setEditingThreadId(null);
   };
 
+  const focusRow = (offset: number) => {
+    const rows = Array.from(listRef.current?.querySelectorAll<HTMLElement>("[data-thread-row]") || []);
+    const idx = rows.findIndex((r) => r === document.activeElement);
+    const next = rows[Math.max(0, Math.min(rows.length - 1, idx + offset))];
+    next?.focus();
+  };
+
+  const segBtn = (view: "chat" | "agent") =>
+    `relative flex-1 h-8 flex items-center justify-center gap-1.5 rounded-[8px] text-[12px] font-medium transition-colors cursor-pointer ${
+      activeView === view ? "bg-[var(--ink-4)] text-white shadow-[0_1px_0_rgba(255,255,255,0.06)_inset]" : "text-[var(--text-muted)] hover:text-white"
+    }`;
+
   return (
-    <aside className="w-[280px] lg:w-[300px] bg-[#121214] border-r border-white/[0.06] flex flex-col p-4 select-none h-full shrink-0">
-      {/* 1. Header do Logo e Status */}
-      <div className="px-1 py-1 mb-3 flex items-center justify-between">
-        <div>
-          <div className="flex items-center gap-2 mb-1">
-            <img
-              src="/logo.png"
-              alt="Charlie"
-              className="w-5 h-5 object-contain drop-shadow-[0_0_10px_rgba(139,124,255,0.4)]"
-            />
-            <span className="text-[11px] font-semibold tracking-widest text-[#F3F4F6] uppercase">
-              CHARLIE_OS
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] pl-7">
-            <div
-              className={`w-1.5 h-1.5 rounded-full transition-colors ${
-                isConnected
-                  ? "bg-[var(--success)] shadow-sm shadow-[var(--success)]/50"
-                  : "bg-zinc-500"
-              }`}
-            />
-            <span>{getStatusText()}</span>
+    <aside className="w-[272px] lg:w-[288px] shrink-0 h-full flex flex-col bg-[var(--ink-1)] border-r border-[var(--hairline)] select-none">
+      {/* Marca + status (área de arraste da janela) */}
+      <div data-tauri-drag-region className="h-[52px] px-4 flex items-center justify-between gap-2 shrink-0">
+        <div data-tauri-drag-region className="flex items-center gap-2.5 min-w-0">
+          <span className="w-7 h-7 rounded-[8px] bg-black border border-[var(--hairline-strong)] flex items-center justify-center p-1 shrink-0">
+            <img src="/logo.png" alt="" width="20" height="20" className="w-full h-full object-contain" />
+          </span>
+          <div data-tauri-drag-region className="min-w-0 leading-none">
+            <div className="text-[13px] font-semibold tracking-tight text-white">Charlie</div>
+            <div className="flex items-center gap-1.5 mt-1">
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  !isConnected ? "bg-zinc-600" : isBusy ? "bg-[var(--signal)] animate-pulse" : "bg-emerald-400"
+                }`}
+              />
+              <span className="label-mono text-[var(--text-muted)] truncate max-w-[150px]">{statusText}</span>
+            </div>
           </div>
         </div>
-
-        {onOpenShortcuts && (
-          <button
-            type="button"
-            onClick={onOpenShortcuts}
-            className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] rounded-[var(--radius-sm)] transition-colors cursor-pointer"
-            title="Central de Atalhos (Ctrl+/)"
-          >
-            <Keyboard className="w-3.5 h-3.5" />
-          </button>
-        )}
-      </div>
-
-      {/* 2. NAVEGAÇÃO PRINCIPAL EM ABAS: CHAT vs AGENTE */}
-      <div className="grid grid-cols-2 gap-1 p-1 rounded-[14px] bg-white/[0.04] border border-white/[0.06] mb-3">
-        <button
-          type="button"
-          onClick={() => onSelectView("chat")}
-          className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-mono font-medium transition cursor-pointer ${
-            activeView === "chat"
-              ? "bg-white text-black shadow-sm"
-              : "text-white/50 hover:text-white hover:bg-white/[0.06]"
-          }`}
-        >
-          <span className="inline-flex items-center gap-1"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg> Chat</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onSelectView("agent")}
-          className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-mono font-medium transition cursor-pointer relative ${
-            activeView === "agent"
-              ? "bg-white text-black shadow-sm"
-              : "text-white/50 hover:text-white hover:bg-white/[0.06]"
-          }`}
-        >
-          <span className="inline-flex items-center gap-1"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg> Agente</span>
-          {isAgentActive && (
-            <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 animate-pulse ml-0.5" />
+        <div className="flex items-center gap-0.5">
+          {onOpenCommandPalette && (
+            <button
+              type="button"
+              onClick={onOpenCommandPalette}
+              className="w-8 h-8 flex items-center justify-center rounded-[8px] text-[var(--text-muted)] hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+              title="Paleta de comandos (Ctrl+K)"
+              aria-label="Paleta de comandos"
+            >
+              <Command className="w-3.5 h-3.5" />
+            </button>
           )}
-        </button>
+          {onOpenShortcuts && (
+            <button
+              type="button"
+              onClick={onOpenShortcuts}
+              className="w-8 h-8 flex items-center justify-center rounded-[8px] text-[var(--text-muted)] hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+              title="Atalhos (Ctrl+/)"
+              aria-label="Atalhos de teclado"
+            >
+              <Keyboard className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* ================= 3. SEÇÃO CONDICIONAL CONFORME A ABA ATIVA ================= */}
-      {activeView === "chat" ? (
-        /* ABA CHAT: HISTÓRICO DE CONVERSAS PADRÃO */
-        <div className="flex-1 overflow-hidden flex flex-col">
-          {/* Botão Primário: Nova Conversa */}
-          <button
-            type="button"
-            onClick={onNewThread}
-            className="flex items-center justify-between px-3 py-2.5 rounded-[14px] text-xs font-semibold bg-[#1E1E20] hover:bg-[#222224] text-[#F3F4F6] border border-white/[0.06] hover:border-white/[0.10] transition-colors cursor-pointer w-full mb-2.5 group"
-          >
-            <span className="flex items-center gap-2">
-              <Plus className="w-3.5 h-3.5 text-[#9CA3AF] group-hover:text-[#E5E7EB]" />
-              <span>Nova Conversa</span>
-            </span>
-            <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/[0.06] text-[#9CA3AF] group-hover:text-[#E5E7EB]">
-              N
-            </kbd>
+      {/* Alternância Chat / Agente */}
+      <div className="px-3 pb-3 shrink-0">
+        <div role="tablist" aria-label="Modo" className="flex gap-1 p-1 rounded-[10px] bg-black/30 border border-[var(--hairline)]">
+          <button type="button" role="tab" aria-selected={activeView === "chat"} onClick={() => onSelectView("chat")} className={segBtn("chat")}>
+            <MessageSquare className="w-3.5 h-3.5" />
+            Chat
           </button>
+          <button type="button" role="tab" aria-selected={activeView === "agent"} onClick={() => onSelectView("agent")} className={segBtn("agent")}>
+            <Zap className="w-3.5 h-3.5" />
+            Agente
+            {isAgentActive && <span className="absolute top-1.5 right-2 w-1.5 h-1.5 rounded-full bg-[var(--signal)] animate-pulse" />}
+          </button>
+        </div>
+      </div>
 
-          {/* Pesquisa e Paleta rápida */}
-          <div className="flex flex-col gap-1 mb-2">
-            {isSearching ? (
-              <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[#1A1A1E] border border-white/[0.06]">
-                <Search className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-                <input
-                  type="text"
-                  autoFocus
-                  placeholder="Pesquisar..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") {
-                      setIsSearching(false);
-                      setSearchQuery("");
-                    }
-                  }}
-                  className="w-full bg-transparent text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-                />
+      {activeView === "chat" ? (
+        <div className="flex-1 min-h-0 flex flex-col">
+          <div className="px-3 space-y-2 shrink-0">
+            <button
+              type="button"
+              onClick={onNewThread}
+              className="group w-full h-9 px-3 flex items-center justify-between rounded-[10px] bg-[var(--text-primary)] text-[var(--ink-0)] hover:bg-white transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-2 text-[12.5px] font-semibold">
+                <Plus className="w-4 h-4" strokeWidth={2.4} />
+                Nova conversa
+              </span>
+              <kbd className="font-mono text-[10px] text-black/50">Ctrl N</kbd>
+            </button>
+
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-dim)] pointer-events-none" />
+              <input
+                ref={searchRef}
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.stopPropagation();
+                    setSearchQuery("");
+                    e.currentTarget.blur();
+                  } else if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    listRef.current?.querySelector<HTMLElement>("[data-thread-row]")?.focus();
+                  } else if (e.key === "Enter") {
+                    const first = filteredThreads[0];
+                    if (first) onSelectThread(first.id);
+                  }
+                }}
+                placeholder="Buscar conversas"
+                aria-label="Buscar conversas"
+                className="w-full h-9 pl-8 pr-14 rounded-[10px] bg-black/25 border border-[var(--hairline)] focus:border-white/[0.16] text-[12.5px] text-white placeholder:text-[var(--text-dim)] outline-none transition-colors [&::-webkit-search-cancel-button]:hidden"
+              />
+              {searchQuery ? (
                 <button
                   type="button"
                   onClick={() => {
-                    setIsSearching(false);
                     setSearchQuery("");
+                    searchRef.current?.focus();
                   }}
-                  className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-[6px] flex items-center justify-center text-[var(--text-muted)] hover:text-white hover:bg-white/[0.06] cursor-pointer"
+                  aria-label="Limpar busca"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <X className="w-3 h-3" />
                 </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setIsSearching(true)}
-                className="flex items-center justify-between px-2.5 py-1.5 rounded-full text-[#9CA3AF] hover:text-white bg-transparent hover:bg-white/[0.04] transition-colors text-[12px] w-full text-left cursor-pointer"
-              >
-                <span className="flex items-center gap-2">
-                  <span className="w-3 h-3 flex items-center justify-center"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg></span> Pesquisar
-                </span>
-                <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--surface-elevated)] border border-[var(--border)] text-[var(--text-muted)]">
-                  Ctrl+F
+              ) : (
+                <kbd className="absolute right-2.5 top-1/2 -translate-y-1/2 font-mono text-[10px] text-[var(--text-dim)] pointer-events-none">
+                  Ctrl F
                 </kbd>
-              </button>
-            )}
-
-            {onOpenCommandPalette && (
-              <button
-                type="button"
-                onClick={onOpenCommandPalette}
-                className="flex items-center justify-between px-2.5 py-1.5 rounded-full text-[#6B7280] hover:text-white hover:bg-white/[0.04] transition-colors text-[12px] w-full text-left cursor-pointer"
-                title="Paleta de Comandos Rápidos (Ctrl+K)"
-              >
-                <span className="flex items-center gap-2">
-                  <span className="w-3 h-3 flex items-center justify-center"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h4M8 6v4M14 12h4M16 10v4"/></svg></span> Paleta rápida
-                </span>
-                <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--surface-elevated)] border border-[var(--border)] text-[var(--text-muted)]">
-                  Ctrl+K
-                </kbd>
-              </button>
-            )}
+              )}
+            </div>
           </div>
 
-          <div className="h-[1px] bg-[var(--border)] my-2" />
-
-          {/* Lista de Conversas com Agrupamento Temporal */}
-          <div className="flex-1 overflow-y-auto flex flex-col gap-0.5 pr-1 -mr-2">
-            {groupedThreads.length === 0 ? (
-              <div className="py-8 text-center text-[12px] text-[var(--text-muted)]">
-                {searchQuery ? "Nenhuma conversa encontrada" : "Nenhuma conversa ativa"}
+          {/* Lista de conversas */}
+          <div
+            ref={listRef}
+            className="flex-1 min-h-0 overflow-y-auto scroll-stable px-2 pt-3 pb-2"
+            onKeyDown={(e) => {
+              if ((e.target as HTMLElement).dataset.threadRow === undefined) return;
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                focusRow(1);
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                focusRow(-1);
+              }
+            }}
+          >
+            {groups.length === 0 ? (
+              <div className="px-4 py-10 text-center">
+                <p className="text-[12.5px] text-[var(--text-secondary)]">
+                  {searchQuery ? "Nada encontrado" : "Nenhuma conversa ainda"}
+                </p>
+                <p className="label-mono text-[var(--text-dim)] mt-1.5">
+                  {searchQuery ? "tente outro termo" : "Ctrl N para começar"}
+                </p>
               </div>
             ) : (
-              groupedThreads.map((group) => (
-                <div key={group.title} className="mb-2">
-                  <div className="text-[11px] font-medium text-[var(--text-muted)] px-2 pt-1.5 pb-1 uppercase tracking-[0.5px]">
-                    {group.title}
-                  </div>
-                  <div className="flex flex-col gap-0.5">
+              groups.map((group) => (
+                <div key={group.title} className="mb-3">
+                  <div className="label-mono text-[var(--text-dim)] px-2.5 pb-1.5 pt-1">{group.title}</div>
+                  <div className="space-y-px">
                     {group.threads.map((t) => {
                       const isActive = t.id === activeThreadId;
                       const isEditing = editingThreadId === t.id;
+                      const name = t.name || "Conversa sem título";
+
+                      if (isEditing) {
+                        return (
+                          <form
+                            key={t.id}
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              commitRename(t.id);
+                            }}
+                            className="flex items-center gap-1 h-9 px-1.5 rounded-[9px] bg-[var(--ink-3)] border border-white/[0.16]"
+                          >
+                            <input
+                              autoFocus
+                              value={editingName}
+                              onChange={(e) => setEditingName(e.target.value)}
+                              onFocus={(e) => e.currentTarget.select()}
+                              onBlur={() => commitRename(t.id)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Escape") {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setEditingThreadId(null);
+                                }
+                              }}
+                              maxLength={80}
+                              aria-label="Novo nome da conversa"
+                              className="flex-1 min-w-0 bg-transparent px-1.5 text-[12.5px] text-white outline-none"
+                            />
+                            <span className="label-mono text-[var(--text-dim)] pr-1">↵</span>
+                          </form>
+                        );
+                      }
 
                       return (
                         <div
                           key={t.id}
-                          onClick={() => !isEditing && onSelectThread(t.id)}
-                          className={`group relative flex items-center justify-between px-2.5 py-2 rounded-[14px] text-[13px] cursor-pointer transition-colors border ${
+                          data-thread-row
+                          role="button"
+                          tabIndex={0}
+                          aria-current={isActive ? "true" : undefined}
+                          onClick={() => onSelectThread(t.id)}
+                          onDoubleClick={() => startRename(t)}
+                          onKeyDown={(e) => {
+                            if (e.target !== e.currentTarget) return;
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              onSelectThread(t.id);
+                            } else if (e.key === "F2") {
+                              e.preventDefault();
+                              startRename(t);
+                            } else if (e.key === "Delete") {
+                              e.preventDefault();
+                              onDeleteThread(t.id);
+                            }
+                          }}
+                          title={`${name}\nDuplo clique ou F2 para renomear · Del para excluir`}
+                          className={`group relative flex items-center h-9 pl-3 pr-1.5 rounded-[9px] text-[12.5px] cursor-pointer transition-colors ${
                             isActive
-                              ? "bg-[#1E1E20] border-white/[0.08] text-[#F3F4F6] font-medium"
-                              : "border-transparent text-white/50 hover:bg-white/[0.04] hover:text-white"
+                              ? "bg-[var(--ink-3)] text-white"
+                              : "text-[var(--text-secondary)] hover:text-white hover:bg-white/[0.035]"
                           }`}
                         >
-                          {isEditing ? (
-                            <form
-                              onSubmit={(e) => handleSaveRename(t.id, e)}
-                              className="flex items-center gap-1.5 w-full"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <input
-                                type="text"
-                                autoFocus
-                                value={editingName}
-                                onChange={(e) => setEditingName(e.target.value)}
-                                onBlur={() => handleSaveRename(t.id)}
-                                className="w-full bg-[var(--surface-elevated)] border border-[var(--border)] text-[var(--text-primary)] px-1.5 py-0.5 rounded text-[12px] outline-none"
-                              />
-                              <button
-                                type="submit"
-                                className="p-1 hover:text-[var(--success)]"
-                                title="Salvar"
-                              >
-                                <Check className="w-3 h-3" />
-                              </button>
-                            </form>
-                          ) : (
-                            <>
-                              <span className="truncate flex-1 pr-2" title={t.name || "Conversa sem título"}>
-                                {t.name || "Conversa sem título"}
-                              </span>
-
-                              <div className="opacity-0 group-hover:opacity-100 flex items-center gap-1 transition-opacity shrink-0">
-                                {onRenameThread && (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => handleStartRename(t, e)}
-                                    className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-elevated)] rounded"
-                                    title="Renomear"
-                                  >
-                                    <Edit2 className="w-3 h-3" />
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={(e) => onDeleteThread(t.id, e)}
-                                  className="p-1 text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--surface-elevated)] rounded"
-                                  title="Excluir"
-                                >
-                                  <Trash2 className="w-3 h-3" />
-                                </button>
-                              </div>
-                            </>
+                          {isActive && (
+                            <span className="absolute left-0 top-2 bottom-2 w-[2px] rounded-full bg-[var(--signal)]" aria-hidden="true" />
                           )}
+                          <span className="flex-1 truncate pr-1">{name}</span>
+                          <span className="flex items-center gap-px opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-within:opacity-100 touch-visible transition-opacity">
+                            {onRenameThread && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  startRename(t);
+                                }}
+                                className="w-6 h-6 rounded-[6px] flex items-center justify-center text-[var(--text-muted)] hover:text-white hover:bg-white/[0.08] cursor-pointer"
+                                title="Renomear (F2)"
+                                aria-label={`Renomear ${name}`}
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onDeleteThread(t.id);
+                              }}
+                              className="w-6 h-6 rounded-[6px] flex items-center justify-center text-[var(--text-muted)] hover:text-rose-300 hover:bg-rose-500/10 cursor-pointer"
+                              title="Excluir (Del) — pode ser desfeito"
+                              aria-label={`Excluir ${name}`}
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </span>
                         </div>
                       );
                     })}
@@ -409,82 +405,95 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </div>
       ) : (
-        /* ABA AGENTE: HISTÓRICO DE MISSÕES / SESSÕES DO AGENTE (TOTALMENTE INDEPENDENTE) */
-        <div className="flex-1 overflow-hidden flex flex-col">
-          {/* Botão Primário: Nova Missão do Agente */}
-          <button
-            type="button"
-            onClick={onNewAgentMission}
-            className="flex items-center justify-between px-3 py-2.5 rounded-[14px] text-xs font-semibold bg-[#1E1E20] hover:bg-[#222224] text-[#F3F4F6] border border-white/[0.06] hover:border-white/[0.10] transition-colors cursor-pointer w-full mb-3 group"
-          >
-            <span className="flex items-center gap-2">
-              <Plus className="w-3.5 h-3.5 text-[#9CA3AF] group-hover:text-[#E5E7EB]" />
-              <span>Nova Missão</span>
-            </span>
-            <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/[0.06] text-[#9CA3AF] group-hover:text-[#E5E7EB]">
-              N
-            </kbd>
-          </button>
-
-          <div className="flex items-center justify-between text-[11px] font-mono text-[#9CA3AF] px-1 pb-1.5 uppercase tracking-wider">
-            <span>Missões do Agente</span>
-            <span className="text-[10px] bg-white/[0.06] text-[#9CA3AF] px-1.5 py-0.2 rounded-full font-mono">
-              {agentHistory.length}
-            </span>
+        /* Missões do agente */
+        <div className="flex-1 min-h-0 flex flex-col">
+          <div className="px-3 shrink-0">
+            <button
+              type="button"
+              onClick={onNewAgentMission}
+              className="w-full h-9 px-3 flex items-center justify-between rounded-[10px] bg-[var(--text-primary)] text-[var(--ink-0)] hover:bg-white transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-2 text-[12.5px] font-semibold">
+                <Plus className="w-4 h-4" strokeWidth={2.4} />
+                Nova missão
+              </span>
+              <kbd className="font-mono text-[10px] text-black/50">Ctrl N</kbd>
+            </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto space-y-1.5 pr-1 -mr-2">
+          <div className="flex items-center justify-between px-5 pt-4 pb-1.5 shrink-0">
+            <span className="label-mono text-[var(--text-dim)]">Missões</span>
+            <span className="font-mono text-[10px] text-[var(--text-muted)] tabular-nums">{agentHistory.length}</span>
+          </div>
+
+          <div className="flex-1 min-h-0 overflow-y-auto scroll-stable px-2 pb-2 space-y-1">
             {agentHistory.length === 0 ? (
-              <div className="py-8 text-center text-[12px] text-zinc-500 space-y-1">
-                <p>Nenhuma missão anterior</p>
-                <p className="text-[11px] text-zinc-600">
-                  Inicie uma conversa no chat do agente para planejar ou executar ações.
+              <div className="px-4 py-10 text-center">
+                <p className="text-[12.5px] text-[var(--text-secondary)]">Nenhuma missão ainda</p>
+                <p className="text-[11.5px] text-[var(--text-dim)] mt-1.5 leading-relaxed">
+                  Descreva um objetivo no painel do agente para planejar e executar ações.
                 </p>
               </div>
             ) : (
               agentHistory.map((sess) => {
                 const isActive = agentSession?.id === sess.id;
+                const progress = clampPct(sess.progress || 0);
                 return (
                   <div
                     key={sess.id}
+                    role="button"
+                    tabIndex={0}
                     onClick={() => loadSession(sess)}
-                    className={`group p-2.5 rounded-[14px] border transition cursor-pointer text-left ${
+                    onKeyDown={(e) => {
+                      if (e.target !== e.currentTarget) return;
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        loadSession(sess);
+                      }
+                    }}
+                    className={`group relative p-2.5 rounded-[10px] border transition-colors cursor-pointer ${
                       isActive
-                        ? "bg-[#1E1E20] border-white/[0.08] shadow-sm"
-                        : "bg-white/[0.02] hover:bg-white/[0.04] border-white/[0.04] hover:border-white/[0.08]"
+                        ? "bg-[var(--ink-3)] border-[var(--hairline-strong)]"
+                        : "border-transparent hover:bg-white/[0.035]"
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-1.5 mb-1">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                            sess.status === "running"
-                              ? "bg-indigo-400 animate-pulse"
-                              : sess.status === "completed"
-                              ? "bg-emerald-400"
-                              : "bg-zinc-500"
-                          }`}
-                        />
-                        <span className="text-xs font-mono font-medium text-[#E5E7EB] truncate">
-                          {sess.goal || "Missão sem objetivo"}
-                        </span>
-                      </div>
+                    <div className="flex items-center gap-2 mb-2">
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                          sess.status === "running"
+                            ? "bg-[var(--signal)] animate-pulse"
+                            : sess.status === "completed"
+                            ? "bg-emerald-400"
+                            : "bg-zinc-600"
+                        }`}
+                      />
+                      <span className="flex-1 text-[12.5px] text-[var(--text-primary)] truncate">
+                        {sess.goal || "Missão sem objetivo"}
+                      </span>
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           deleteHistorySession(sess.id);
                         }}
-                        className="opacity-0 group-hover:opacity-100 text-zinc-500 hover:text-rose-400 p-0.5 rounded transition cursor-pointer"
+                        className="w-6 h-6 rounded-[6px] flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 text-[var(--text-muted)] hover:text-rose-300 hover:bg-rose-500/10 transition cursor-pointer"
                         title="Excluir missão"
+                        aria-label="Excluir missão"
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>
                     </div>
-
-                    <div className="flex items-center justify-between text-[10px] font-mono text-zinc-500">
+                    <div className="h-[3px] rounded-full bg-white/[0.06] overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-[width] duration-500 ${
+                          sess.status === "completed" ? "bg-emerald-400/80" : "bg-[var(--signal)]"
+                        }`}
+                        style={{ width: `${progress}%` }}
+                      />
+                    </div>
+                    <div className="flex justify-between mt-1.5 font-mono text-[10px] text-[var(--text-dim)] tabular-nums">
                       <span>{sess.tasks?.length || 0} etapas</span>
-                      <span>{sess.progress || 0}%</span>
+                      <span>{progress}%</span>
                     </div>
                   </div>
                 );
@@ -494,91 +503,67 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
       )}
 
-      {/* 4. Telemetria de Hardware (Posicionada acima do perfil) */}
-      <div className="mt-auto pt-2.5 pb-2 border-t border-white/[0.06] space-y-1.5">
-        <div>
-          <div className="flex justify-between items-center text-[10px] text-zinc-500 font-mono mb-0.5">
-            <span>CPU</span>
-            <span className="text-[#9CA3AF]">{cpuPercent}%</span>
+      {/* Telemetria do host */}
+      <div className="px-4 py-3 border-t border-[var(--hairline)] grid grid-cols-2 gap-3 shrink-0" aria-label="Uso do computador">
+        {[
+          { label: "CPU", value: `${cpuPercent}%`, pct: cpuPercent },
+          { label: "RAM", value: `${ramUsedGb}/${ramTotalGb}G`, pct: ramPercent },
+        ].map((m) => (
+          <div key={m.label}>
+            <div className="flex items-baseline justify-between mb-1.5">
+              <span className="label-mono text-[var(--text-dim)]">{m.label}</span>
+              <span className="font-mono text-[10.5px] text-[var(--text-secondary)] tabular-nums">{m.value}</span>
+            </div>
+            <div className="h-[3px] rounded-full bg-white/[0.06] overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-[width] duration-700 ease-out ${
+                  m.pct > 85 ? "bg-rose-400" : m.pct > 65 ? "bg-amber-300" : "bg-white/50"
+                }`}
+                style={{ width: `${m.pct}%` }}
+              />
+            </div>
           </div>
-          <div className="w-full h-[2px] bg-white/[0.06] rounded-full overflow-hidden">
-            <div
-              className="h-full bg-zinc-400 rounded-full transition-all duration-300"
-              style={{ width: `${cpuPercent}%` }}
-            />
-          </div>
-        </div>
-
-        <div>
-          <div className="flex justify-between items-center text-[10px] text-zinc-500 font-mono mb-0.5">
-            <span>RAM</span>
-            <span className="text-[#9CA3AF]">{ramUsedGb} / {ramTotalGb} GB</span>
-          </div>
-          <div className="w-full h-[2px] bg-white/[0.06] rounded-full overflow-hidden">
-            <div
-              className="h-full bg-zinc-400 rounded-full transition-all duration-300"
-              style={{ width: `${ramPercent}%` }}
-            />
-          </div>
-        </div>
+        ))}
       </div>
 
-      {/* 5. Perfil do Usuário e Pareamento Mobile */}
-      <div className="pt-2 border-t border-white/[0.06] space-y-1.5">
+      {/* Rodapé: celular + perfil */}
+      <div className="px-2 pb-2 pt-1 space-y-0.5 shrink-0">
         {onOpenMobilePair && (
           <button
             type="button"
             onClick={onOpenMobilePair}
-            className="flex items-center justify-between w-full px-3 py-2 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 hover:border-indigo-500/50 text-indigo-200 hover:text-white transition-all text-xs font-semibold cursor-pointer shadow-sm group"
-            title="Conectar aplicativo Mobile via QR Code ou PIN (Ctrl+Shift+M)"
+            className="w-full h-9 px-2.5 flex items-center gap-2.5 rounded-[9px] text-[12.5px] text-[var(--text-secondary)] hover:text-white hover:bg-white/[0.035] transition-colors cursor-pointer"
+            title="Conectar o app do celular (Ctrl+Shift+M)"
           >
-            <span className="flex items-center gap-2">
-              <Smartphone className="w-4 h-4 text-indigo-400 group-hover:scale-110 transition-transform" />
-              <span>Parear Celular</span>
-            </span>
-            <span className="flex items-center gap-1.5 text-[10px] bg-indigo-500/30 border border-indigo-400/30 px-2 py-0.5 rounded-full text-indigo-200 font-mono font-bold">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              QR / PIN
-            </span>
+            <Smartphone className="w-3.5 h-3.5" />
+            <span className="flex-1 text-left">Parear celular</span>
+            <span className="label-mono text-[var(--text-dim)]">QR · PIN</span>
           </button>
         )}
         {user ? (
           <button
             type="button"
             onClick={onOpenSettings}
-            className="flex items-center gap-2.5 w-full p-2 rounded-[14px] bg-[#1E1E20] hover:bg-[#222224] border border-white/[0.06] hover:border-white/[0.08] transition-all text-left cursor-pointer group"
-            title="Abrir Configurações e Perfil (Ctrl+,)"
+            className="group w-full p-1.5 pr-2 flex items-center gap-2.5 rounded-[10px] hover:bg-white/[0.035] transition-colors text-left cursor-pointer"
+            title="Perfil e configurações (Ctrl+,)"
           >
-            <div className="w-7 h-7 rounded-full bg-white/[0.06] border border-white/[0.06] text-[#E5E7EB] flex items-center justify-center text-[12px] font-bold shrink-0">
+            <span className="w-7 h-7 rounded-full bg-[var(--ink-4)] border border-[var(--hairline-strong)] flex items-center justify-center text-[11px] font-semibold text-white shrink-0">
               {user.name.charAt(0).toUpperCase()}
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="text-[12px] font-semibold text-[#E5E7EB] truncate group-hover:text-white transition-colors">
-                {user.name}
-              </div>
-              <div className="flex items-center gap-1.5 text-[10px] text-zinc-500 truncate">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-                <span className="truncate">Conectado</span>
-              </div>
-            </div>
-            <div className="p-1 rounded text-zinc-500 group-hover:text-[#9CA3AF] transition-colors">
-              <MoreHorizontal className="w-4 h-4" />
-            </div>
+            </span>
+            <span className="flex-1 min-w-0">
+              <span className="block text-[12.5px] font-medium text-white truncate">{user.name}</span>
+              <span className="block label-mono text-[var(--text-dim)]">configurações</span>
+            </span>
+            <ChevronRight className="w-3.5 h-3.5 text-[var(--text-dim)] group-hover:text-white transition-colors" />
           </button>
         ) : (
           <button
             type="button"
             onClick={onOpenAuth}
-            className="flex items-center justify-between w-full px-3 py-2 rounded-[14px] bg-[#1E1E20] border border-white/[0.06] text-[#E5E7EB] hover:bg-[#222224] hover:text-white transition-all text-[12px] font-medium cursor-pointer group"
-            title="Entrar na sua conta ou criar cadastro"
+            className="w-full h-10 px-3 flex items-center justify-between rounded-[10px] bg-[var(--ink-3)] text-[12.5px] text-white hover:bg-[var(--ink-4)] cursor-pointer"
           >
-            <span className="flex items-center gap-2">
-              <div className="w-6 h-6 rounded-full bg-white/[0.06] border border-white/[0.06] text-white/50 flex items-center justify-center">
-                <User className="w-3.5 h-3.5" />
-              </div>
-              <span>Entrar / Criar Conta</span>
-            </span>
-            <span className="text-[13px] font-bold group-hover:translate-x-0.5 transition-transform">→</span>
+            Entrar ou criar conta
+            <ChevronRight className="w-3.5 h-3.5" />
           </button>
         )}
       </div>
