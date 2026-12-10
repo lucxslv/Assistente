@@ -12,6 +12,7 @@ import { useMobileViewport } from './hooks/useMobileViewport';
 import { FileAttachment } from './types/chat';
 import { checkIsAdmin } from './utils/admin';
 import { hapticFeedback } from './utils/haptics';
+import { Toaster } from './components/ui/Toaster';
 
 function isSecretRoute(): boolean {
   if (typeof window === 'undefined') return false;
@@ -175,7 +176,7 @@ export const App: React.FC = () => {
         <p className="text-xs text-[#9CA3AF] max-w-sm mb-6 leading-relaxed">
           O recurso solicitado não existe ou não está disponível neste servidor.
         </p>
-        <button
+        <button type="button"
           onClick={() => navigateTo('chat')}
           className="px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.10] border border-white/[0.08] text-xs font-medium text-[#E5E7EB] transition-colors cursor-pointer"
         >
@@ -190,7 +191,7 @@ export const App: React.FC = () => {
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
-      className="min-h-[100dvh] w-full bg-black flex items-center justify-center p-0 md:p-3 lg:p-4 font-sans"
+      className="min-h-[100dvh] w-full bg-black flex items-center justify-center p-0 md:p-3 lg:p-4 font-sans overflow-hidden"
       style={{ height: 'var(--app-height, 100dvh)' }}
     >
       {/* Floating Window — rounded outer corners on solid black */}
@@ -247,6 +248,8 @@ export const App: React.FC = () => {
               messages={messages}
               user={user}
               isSidebarCollapsed={isSidebarCollapsed}
+              onOpenSidebar={() => setIsSidebarOpen(true)}
+              onOpenProfile={() => setIsProfileOpen(true)}
               onToggleSidebar={() => {
                 if (window.innerWidth >= 768) {
                   setIsSidebarCollapsed((v) => !v);
@@ -268,7 +271,9 @@ export const App: React.FC = () => {
 
             <div className="flex-1 min-h-0 overflow-hidden relative flex flex-col">
               <MessageFeed
+                key={activeThreadId || 'empty'}
                 messages={messages}
+                isLoading={isLoadingMessages && messages.length === 0}
                 userName={user.name || 'Você'}
                 userAvatarUrl={user.avatar_url}
                 charlieStatus={charlieStatus}
@@ -293,6 +298,7 @@ export const App: React.FC = () => {
           </main>
         )}
       </div>
+      <Toaster />
     </div>
   );
 };

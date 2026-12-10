@@ -22,9 +22,9 @@ export const ScrollToBottomButton: React.FC<ScrollToBottomButtonProps> = ({
 
   return (
     <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 animate-fade-in pointer-events-auto">
-      <button
+      <button type="button"
         onClick={handleClick}
-        className="h-9 px-3.5 rounded-full bg-[#1E1E20]/95 backdrop-blur-md text-white border border-white/[0.08] hover:border-white/[0.14] hover:bg-[#26262A] shadow-card active:scale-[0.98] transition-all duration-150 flex items-center gap-2 cursor-pointer group"
+        className="h-11 md:h-9 px-4 md:px-3.5 rounded-full bg-[#1E1E20]/95 backdrop-blur-md text-white border border-white/[0.08] hover:border-white/[0.14] hover:bg-[#26262A] shadow-card active:scale-[0.98] transition-all duration-150 flex items-center gap-2 cursor-pointer group"
         aria-label="Rolar para a mensagem mais recente"
       >
         <div className="w-5 h-5 rounded-full bg-white text-black flex items-center justify-center shrink-0 group-hover:translate-y-0.5 transition-transform">

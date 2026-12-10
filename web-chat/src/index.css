@@ -53,10 +53,16 @@ body,
   width: 100%;
   max-width: 100vw;
   overflow: hidden;
+  overflow-x: hidden;
   overscroll-behavior: none;
   overscroll-behavior-y: none;
   position: fixed;
   inset: 0;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 body {
@@ -81,6 +87,70 @@ a {
 .overflow-x-auto {
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: auto;
+}
+
+/* Listas roláveis verticais nunca devem gerar rolagem horizontal acidental. */
+.overflow-y-auto {
+  overflow-x: hidden;
+}
+
+/* Reserva o espaço da barra de rolagem: o conteúdo não "pula" quando ela aparece. */
+.scroll-stable {
+  scrollbar-gutter: stable;
+}
+
+/* Foco visível só para teclado — sem anel ao tocar/clicar. */
+:focus {
+  outline: none;
+}
+:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.55);
+  outline-offset: 2px;
+  border-radius: 10px;
+}
+
+/*
+ * Alvos de toque: em dispositivos com ponteiro impreciso (dedo), todo controle
+ * marcado com .tap ganha área mínima de 44x44px (WCAG 2.5.5 / Apple HIG)
+ * sem alterar o visual no desktop.
+ */
+@media (pointer: coarse) {
+  .tap {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  /* Ações reveladas por hover ficam sempre visíveis em telas de toque. */
+  .touch-visible {
+    opacity: 1 !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Skeleton de carregamento com dimensões fixas (evita layout shift). */
+.skeleton {
+  background: linear-gradient(90deg, rgba(255,255,255,0.04) 25%, rgba(255,255,255,0.08) 37%, rgba(255,255,255,0.04) 63%);
+  background-size: 400% 100%;
+  animation: shimmer 1.4s ease infinite;
+  border-radius: 10px;
+}
+
+/* Bottom-sheet de modais no mobile */
+@keyframes sheetUp {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+.animate-sheet-up {
+  animation: sheetUp 0.28s cubic-bezier(0.16, 1, 0.3, 1);
 }
 /* Nested audit panes must chain scroll to parent */
 .audit-scroll {

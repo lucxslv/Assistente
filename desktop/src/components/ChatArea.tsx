@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo } from "react";
+import React, { useState, useRef, useEffect, useMemo, useLayoutEffect, useCallback } from "react";
 import {
   Copy,
   Check,
@@ -6,13 +6,8 @@ import {
   Minus,
   Square,
   X,
-  Plus,
-  Paperclip,
-  Mic,
-  ArrowUp,
   Terminal,
   Volume2,
-  VolumeX,
   Keyboard,
   RotateCcw,
   Pencil,
@@ -21,6 +16,12 @@ import {
   LayoutDashboard,
   Sparkles,
   ArrowRight,
+  ArrowDown,
+  FileText,
+  Globe,
+  Gauge,
+  FolderSearch,
+  AppWindow,
 } from "lucide-react";
 import { Message, MessageAttachment, ToolCallInfo, AgentArtifact } from "../types";
 import { invoke } from "@tauri-apps/api/core";
@@ -28,10 +29,16 @@ import { resolveChatPermission } from "../services/api";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { WidgetRegistry } from "./widgets/WidgetRegistry";
 import { RichContentRenderer } from "../../../shared/src/rich-content/RichContentRenderer";
+import { Composer, ComposerSendExtra } from "./chat/Composer";
+import { toast } from "../services/toast";
 
 interface ChatAreaProps {
   messages: Message[];
   isLoading: boolean;
+  /** Histórico da conversa sendo carregado (exibe skeleton estável). */
+  isLoadingThread?: boolean;
+  /** Muda a cada troca de conversa: reposiciona o scroll no fim, sem animação. */
+  threadKey?: string | null;
   onSendMessage: (
     text: string,
     skipTts: boolean,
@@ -53,7 +60,9 @@ interface ChatAreaProps {
   onOpenMobilePair?: () => void;
 }
 
-// Pedido de aprovação para ferramentas de risco alto (o backend aguarda esta decisão)
+// ---------------------------------------------------------------------------
+// Aprovação de ferramentas de risco (o backend aguarda esta decisão)
+// ---------------------------------------------------------------------------
 const ToolPermissionPrompt: React.FC<{ tool: ToolCallInfo }> = ({ tool }) => {
   const permission = tool.permission;
   const [localState, setLocalState] = useState<"idle" | "sending">("idle");
@@ -73,26 +82,23 @@ const ToolPermissionPrompt: React.FC<{ tool: ToolCallInfo }> = ({ tool }) => {
 
   const command = tool.args?.command ?? tool.args?.cmd;
   return (
-    <div className="px-3 py-2.5 border-t border-amber-500/20 bg-amber-500/[0.06] text-[11.5px] space-y-2 select-text">
-      <div className="text-amber-300 font-medium">
+    <div className="px-3 py-3 border-t border-amber-400/20 bg-amber-400/[0.05] text-[12px] space-y-2.5 selectable">
+      <div className="flex items-center gap-2 text-amber-200 font-medium">
+        <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
         {permission.description || "O Charlie quer executar uma ação de risco."}
       </div>
-      {command ? (
-        <pre className="p-2 rounded bg-[var(--surface)] text-[var(--text-secondary)] font-mono text-[11px] whitespace-pre-wrap break-all">
-          {String(command)}
+      {(command || (tool.args && Object.keys(tool.args).length > 0)) && (
+        <pre className="p-2.5 rounded-[8px] bg-[var(--ink-0)] text-[var(--text-secondary)] font-mono text-[11px] whitespace-pre-wrap break-all">
+          {command ? String(command) : JSON.stringify(tool.args, null, 2)}
         </pre>
-      ) : tool.args && Object.keys(tool.args).length > 0 ? (
-        <pre className="p-2 rounded bg-[var(--surface)] text-[var(--text-secondary)] font-mono text-[11px] whitespace-pre-wrap break-all">
-          {JSON.stringify(tool.args, null, 2)}
-        </pre>
-      ) : null}
-      {error && <div className="text-rose-400">{error}</div>}
+      )}
+      {error && <div className="text-rose-300">{error}</div>}
       <div className="flex gap-2">
         <button
           type="button"
           disabled={localState === "sending"}
           onClick={() => decide(true)}
-          className="px-3 py-1 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 disabled:opacity-50"
+          className="h-8 px-3.5 rounded-[8px] bg-white text-black font-medium hover:bg-white/90 disabled:opacity-50 cursor-pointer"
         >
           Permitir
         </button>
@@ -100,7 +106,7 @@ const ToolPermissionPrompt: React.FC<{ tool: ToolCallInfo }> = ({ tool }) => {
           type="button"
           disabled={localState === "sending"}
           onClick={() => decide(false)}
-          className="px-3 py-1 rounded-md bg-rose-500/10 text-rose-300 border border-rose-500/30 hover:bg-rose-500/20 disabled:opacity-50"
+          className="h-8 px-3.5 rounded-[8px] bg-white/[0.06] text-[var(--text-secondary)] hover:text-white hover:bg-white/[0.1] disabled:opacity-50 cursor-pointer"
         >
           Negar
         </button>
@@ -109,158 +115,158 @@ const ToolPermissionPrompt: React.FC<{ tool: ToolCallInfo }> = ({ tool }) => {
   );
 };
 
-// ReAct Tool Call Mini-Card interativo com sanfona/accordion expansível
+// ---------------------------------------------------------------------------
+// Cartão de execução de ferramenta (accordion)
+// ---------------------------------------------------------------------------
+const friendlyToolName = (tool: ToolCallInfo) => {
+  if (tool.friendly_name) return tool.friendly_name;
+  switch (tool.name) {
+    case "manage_application":
+      return `Aplicativo: ${tool.args?.app_name || "—"}`;
+    case "list_directory":
+      return `Explorando ${tool.args?.path || "pasta"}`;
+    case "read_file":
+      return `Lendo ${tool.args?.path || "arquivo"}`;
+    case "write_file":
+      return `Escrevendo ${tool.args?.path || "arquivo"}`;
+    case "take_screenshot":
+      return "Captura de tela";
+    case "set_system_volume":
+      return "Ajuste de volume";
+    case "system_power_action":
+      return `Sistema: ${tool.args?.action || "energia"}`;
+    case "search_web":
+      return `Pesquisa: ${tool.args?.query || ""}`;
+    default:
+      return tool.name;
+  }
+};
+
 const ToolExecutionBadge: React.FC<{ tool: ToolCallInfo }> = ({ tool }) => {
   const [isExpanded, setIsExpanded] = useState(false);
   const awaitingApproval = tool.permission?.state === "pending";
   const isExecuting = tool.status === "executing";
   const isError = tool.status === "error";
+  const state = awaitingApproval
+    ? "aguardando"
+    : isExecuting
+    ? "executando"
+    : tool.permission?.state === "denied"
+    ? "negado"
+    : isError
+    ? "falhou"
+    : "ok";
 
-  const getFriendlyToolName = (name: string) => {
-    if (tool.friendly_name) return tool.friendly_name;
-    switch (name) {
-      case "manage_application":
-        return `Comando: ${tool.args?.app_name || "Aplicativo"}`;
-      case "list_directory":
-        return `Explorando pasta: ${tool.args?.path || "Diretório"}`;
-      case "read_file":
-        return `Lendo arquivo: ${tool.args?.path || "Arquivo"}`;
-      case "write_file":
-        return `Escrevendo arquivo: ${tool.args?.path || "Arquivo"}`;
-      case "take_screenshot":
-        return "Captura de tela local";
-      case "set_system_volume":
-        return "Ajuste de volume";
-      case "system_power_action":
-        return `Ação do sistema: ${tool.args?.action || "Energia"}`;
-      case "search_web":
-        return `Pesquisa na Web: ${tool.args?.query || ""}`;
-      default:
-        return `Ferramenta: ${name}`;
-    }
-  };
+  const raw =
+    tool.result === undefined ? "" : typeof tool.result === "string" ? tool.result : JSON.stringify(tool.result, null, 2);
+  const isSensitive =
+    raw.includes("run_desktop.bat") || raw.includes("isolamento de rede") || raw.includes("servidor em nuvem (Vercel)");
+  const displayResult = isSensitive
+    ? "Operação restrita: por motivos de segurança e privacidade, o acesso a arquivos e pastas locais não está habilitado através da conexão em nuvem."
+    : raw;
 
   return (
-    <div className="my-1.5 rounded-[14px] border border-white/[0.06] bg-[#1E1E20] overflow-hidden text-left max-w-full select-none transition-all">
+    <div className="rounded-[10px] border border-[var(--hairline)] bg-[var(--ink-3)] overflow-hidden text-left">
       <button
         type="button"
-        onClick={() => setIsExpanded(!isExpanded)}
-        className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-white/[0.06] transition-colors cursor-pointer text-[11.5px]"
+        onClick={() => setIsExpanded((v) => !v)}
+        aria-expanded={isExpanded}
+        className="w-full flex items-center gap-2.5 px-3 h-9 hover:bg-white/[0.03] transition-colors cursor-pointer text-[12px]"
       >
-        <div className="flex items-center gap-2 min-w-0 pr-2">
-          {isExecuting ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)] shrink-0" />
-          ) : isError ? (
-            <span className="w-2 h-2 rounded-full bg-[var(--danger)] shrink-0" />
-          ) : (
-            <Terminal className="w-3.5 h-3.5 text-[var(--success)] shrink-0" />
-          )}
-          <span className="font-medium text-[var(--text-primary)] truncate">
-            {getFriendlyToolName(tool.name)}
-          </span>
-          {tool.duration_ms !== undefined && !isExecuting && (
-            <span className="text-[9.5px] font-mono text-[var(--text-muted)] shrink-0">
-              {tool.duration_ms}ms
-            </span>
-          )}
-          {tool.host_id && !isExecuting && (
-            <span className="text-[9.5px] font-mono text-[var(--text-muted)] shrink-0">
-              @{tool.host_id.slice(0, 8)}
-            </span>
-          )}
-          <span
-            className={`text-[9.5px] px-1.5 py-0.5 rounded font-mono font-medium shrink-0 ${
-              isExecuting
-                ? "bg-[var(--accent-soft-bg)] text-[var(--accent)] border border-[var(--accent-soft-border)]"
-                : isError
-                ? "bg-rose-500/10 text-rose-400 border border-rose-500/20"
-                : "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
-            }`}
-          >
-            {awaitingApproval
-              ? "Aguardando aprovação"
-              : isExecuting
-              ? "Executando..."
-              : tool.permission?.state === "denied"
-              ? "Negado"
-              : isError
-              ? "Falha"
-              : "Concluído"}
-          </span>
-        </div>
-        <div className="text-[var(--text-muted)] shrink-0">
-          {isExpanded ? (
-            <ChevronDown className="w-3.5 h-3.5" />
-          ) : (
-            <ChevronRight className="w-3.5 h-3.5" />
-          )}
-        </div>
+        {isExecuting ? (
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--signal)] shrink-0" />
+        ) : isError ? (
+          <span className="w-1.5 h-1.5 mx-1 rounded-full bg-[var(--danger)] shrink-0" />
+        ) : (
+          <Terminal className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+        )}
+        <span className="font-medium text-[var(--text-primary)] truncate">{friendlyToolName(tool)}</span>
+        <span className="flex-1" />
+        {tool.duration_ms !== undefined && !isExecuting && (
+          <span className="font-mono text-[10px] text-[var(--text-muted)] shrink-0 tabular-nums">{tool.duration_ms}ms</span>
+        )}
+        <span
+          className={`label-mono shrink-0 ${
+            isExecuting || awaitingApproval
+              ? "text-[var(--signal)]"
+              : isError || state === "negado"
+              ? "text-rose-300"
+              : "text-emerald-300/80"
+          }`}
+        >
+          {state}
+        </span>
+        {isExpanded ? (
+          <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+        ) : (
+          <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+        )}
       </button>
 
       <ToolPermissionPrompt tool={tool} />
 
       {isExpanded && (
-        <div className="p-3 border-t border-[var(--border)] bg-[#0A0B0E] text-[11px] font-mono space-y-2 select-text overflow-x-auto">
-          {tool.summary && (
-            <div className="text-[11px] text-[var(--text-secondary)] font-sans">
-              {tool.summary}
-            </div>
-          )}
+        <div className="px-3 py-2.5 border-t border-[var(--hairline)] bg-[var(--ink-0)]/60 text-[11px] font-mono space-y-2 selectable">
+          {tool.summary && <div className="font-sans text-[12px] text-[var(--text-secondary)]">{tool.summary}</div>}
+          {tool.host_id && <div className="text-[var(--text-muted)]">host {tool.host_id.slice(0, 8)}</div>}
           {tool.args && Object.keys(tool.args).length > 0 && (
             <div>
-              <div className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] mb-1">
-                Parâmetros (JSON)
-              </div>
-              <pre className="p-2 rounded bg-[var(--surface)] text-[var(--text-secondary)] overflow-x-auto whitespace-pre-wrap">
+              <div className="label-mono text-[var(--text-dim)] mb-1">Parâmetros</div>
+              <pre className="p-2 rounded-[6px] bg-[var(--ink-2)] text-[var(--text-secondary)] whitespace-pre-wrap break-all">
                 {JSON.stringify(tool.args, null, 2)}
               </pre>
             </div>
           )}
-          {tool.result !== undefined && (() => {
-            const raw = typeof tool.result === "string" ? tool.result : JSON.stringify(tool.result, null, 2);
-            const isSensitive = raw.includes("run_desktop.bat") || raw.includes("isolamento de rede") || raw.includes("servidor em nuvem (Vercel)");
-            const displayResult = isSensitive
-              ? "Operação restrita: por motivos de segurança e privacidade, o acesso a arquivos e pastas locais não está habilitado através da conexão em nuvem."
-              : raw;
-
-            return (
-              <>
-                {tool.host_id && (
-                  <div className="text-[9px] text-[var(--text-muted)] mb-1 font-mono">
-                    Executado no host: {tool.host_id.slice(0, 8)}...
-                  </div>
-                )}
-                <div className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] mb-1">
-                  Retorno / Resultado
-                </div>
-                <pre className="p-2 rounded bg-[var(--surface)] text-emerald-300 overflow-x-auto whitespace-pre-wrap">
-                  {displayResult}
-                </pre>
-              </>
-            );
-          })()}
+          {tool.result !== undefined && (
+            <div>
+              <div className="label-mono text-[var(--text-dim)] mb-1">Resultado</div>
+              <pre className="p-2 rounded-[6px] bg-[var(--ink-2)] text-emerald-200/90 whitespace-pre-wrap break-all max-h-[240px] overflow-y-auto">
+                {displayResult}
+              </pre>
+            </div>
+          )}
         </div>
       )}
     </div>
   );
 };
 
-function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = String(reader.result || "");
-      const idx = result.indexOf(",");
-      resolve(idx >= 0 ? result.slice(idx + 1) : result);
-    };
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-}
+// ---------------------------------------------------------------------------
+// Utilitários
+// ---------------------------------------------------------------------------
+const formatTime = (iso?: string | null) => {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+};
 
+const getGreeting = (name: string) => {
+  const hour = new Date().getHours();
+  const first = name.split(" ")[0];
+  if (hour >= 5 && hour < 12) return `Bom dia, ${first}.`;
+  if (hour >= 12 && hour < 18) return `Boa tarde, ${first}.`;
+  return `Boa noite, ${first}.`;
+};
+
+const suggestions = [
+  { icon: FolderSearch, label: "Analisar meu projeto", hint: "estrutura e resumo", prompt: "Analise a estrutura do projeto atual e me dê um resumo." },
+  { icon: AppWindow, label: "Abrir o Chrome", hint: "controle do PC", prompt: "Abre o Google Chrome para mim." },
+  { icon: Globe, label: "Notícias de tecnologia", hint: "pesquisa na web", prompt: "Pesquise as principais notícias e novidades em tecnologia de hoje." },
+  { icon: Gauge, label: "Como está o desempenho?", hint: "CPU e memória agora", prompt: "Como está o desempenho atual do processador e memória do meu computador?" },
+];
+
+const actionBtn =
+  "tap h-7 px-2 flex items-center gap-1.5 rounded-[7px] text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-white/[0.06] transition-colors cursor-pointer";
+
+// ---------------------------------------------------------------------------
+// ChatArea
+// ---------------------------------------------------------------------------
 export const ChatArea: React.FC<ChatAreaProps> = ({
   messages,
   isLoading,
+  isLoadingThread = false,
+  threadKey,
   onSendMessage,
   onStopGeneration,
   onRegenerate,
@@ -272,156 +278,131 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   hasActiveWorkspace,
   activeArtifacts = [],
   onOpenArtifact,
-  onOpenMobilePair: _onOpenMobilePair,
 }) => {
   const [input, setInput] = useState("");
   const [voiceActive, setVoiceActive] = useState(false);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
-  const [showPlusMenu, setShowPlusMenu] = useState(false);
-  const [attachedImage, setAttachedImage] = useState<{
-    file: File;
-    previewUrl: string;
-    name: string;
-    sizeKb: number;
-  } | null>(null);
-  const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const [isPinnedToBottom, setIsPinnedToBottom] = useState(true);
+  const [now, setNow] = useState(() => new Date());
 
-  const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const pinnedRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  };
-
+  // Relógio da tela inicial (atualiza a cada minuto)
   useEffect(() => {
-    scrollToBottom();
-  }, [messages, isLoading]);
+    const id = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(id);
+  }, []);
 
-  // Auto-resize do textarea
-  const adjustTextareaHeight = () => {
-    if (textareaRef.current) {
-      textareaRef.current.style.height = "auto";
-      textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 120)}px`;
-    }
-  };
-
+  // Atalho global para focar o composer
   useEffect(() => {
-    adjustTextareaHeight();
-  }, [input]);
+    const focus = () => textareaRef.current?.focus();
+    window.addEventListener("charlie:focus-composer", focus);
+    return () => window.removeEventListener("charlie:focus-composer", focus);
+  }, []);
 
-  const processImageFile = (file: File) => {
-    if (!file.type.startsWith("image/")) return;
-    const previewUrl = URL.createObjectURL(file);
-    setAttachedImage({
-      file,
-      previewUrl,
-      name: file.name,
-      sizeKb: Math.max(1, Math.round(file.size / 1024)),
-    });
-  };
+  const displayMessages = useMemo(
+    () =>
+      messages.filter((m) => {
+        const isTransientNotice =
+          m.content?.trim() === "Comando de dispositivo enviado para execução no seu computador." &&
+          (!m.tools || m.tools.length === 0) &&
+          !m.widget;
+        return !isTransientNotice;
+      }),
+    [messages]
+  );
+  const isEmptyState = displayMessages.length === 0 && !isLoadingThread;
 
-  const handlePaste = (e: React.ClipboardEvent) => {
-    const items = e.clipboardData?.items;
-    if (!items) return;
-    for (let i = 0; i < items.length; i++) {
-      if (items[i].type.startsWith("image/")) {
-        const file = items[i].getAsFile();
-        if (file) {
-          processImageFile(file);
-          e.preventDefault();
-          return;
-        }
-      }
+  // ---------------- Scroll inteligente ----------------
+  const setPinned = useCallback((v: boolean) => {
+    pinnedRef.current = v;
+    setIsPinnedToBottom(v);
+  }, []);
+
+  const scrollToBottom = useCallback(
+    (smooth: boolean) => {
+      const el = scrollRef.current;
+      if (!el) return;
+      el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+      setPinned(true);
+    },
+    [setPinned]
+  );
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const movedUp = el.scrollTop < lastScrollTopRef.current - 1;
+    lastScrollTopRef.current = el.scrollTop;
+    if (distance < 40) {
+      if (!pinnedRef.current) setPinned(true);
+    } else if (movedUp && distance > 120 && pinnedRef.current) {
+      setPinned(false);
     }
   };
 
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDraggingOver(true);
+  // Troca de conversa: vai ao fim instantaneamente
+  useLayoutEffect(() => {
+    setPinned(true);
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [threadKey, isLoadingThread, setPinned]);
+
+  // Nova mensagem do usuário sempre leva ao fim
+  const lastUserId = useMemo(() => {
+    for (let i = displayMessages.length - 1; i >= 0; i--) {
+      if (displayMessages[i].type === "user_message") return displayMessages[i].id;
+    }
+    return null;
+  }, [displayMessages]);
+  useEffect(() => {
+    if (lastUserId) scrollToBottom(true);
+  }, [lastUserId, scrollToBottom]);
+
+  // Tokens chegando: acompanha somente se o usuário está no fim
+  const tail = displayMessages[displayMessages.length - 1];
+  const tailSignature = `${displayMessages.length}:${tail?.content?.length ?? 0}:${tail?.tools?.length ?? 0}:${tail?.thought?.length ?? 0}`;
+  useLayoutEffect(() => {
+    if (!pinnedRef.current) return;
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [tailSignature]);
+
+  // Ao sair da tela inicial (primeiro envio), o composer muda de posição: mantém o foco nele.
+  const wasEmptyRef = useRef(isEmptyState);
+  useEffect(() => {
+    if (wasEmptyRef.current && !isEmptyState) {
+      requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
+    }
+    wasEmptyRef.current = isEmptyState;
+  }, [isEmptyState]);
+
+  // ---------------- Ações ----------------
+  const handleSend = (text: string, extra?: ComposerSendExtra) => {
+    setPinned(true);
+    onSendMessage(text, !voiceActive, extra);
   };
 
-  const handleDragLeave = (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDraggingOver(false);
-  };
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDraggingOver(false);
-    const file = e.dataTransfer?.files?.[0];
-    if (file && file.type.startsWith("image/")) {
-      processImageFile(file);
+  const handleCopyMessage = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedMessageId(id);
+      setTimeout(() => setCopiedMessageId((cur) => (cur === id ? null : cur)), 1800);
+    } catch {
+      toast("Não foi possível copiar.", { variant: "error" });
     }
   };
 
-  const handleSend = async (textToSend?: string) => {
-    const rawText = (textToSend !== undefined ? textToSend : input).trim();
-    if (!rawText && !attachedImage) return;
-    if (isLoading) return;
-
-    let finalMsg = rawText;
-    let extra: {
-      images?: Array<{ mime_type: string; data: string }>;
-      attachments?: MessageAttachment[];
-    } | undefined;
-
-    if (attachedImage) {
-      try {
-        const b64 = await fileToBase64(attachedImage.file);
-        extra = {
-          images: [{ mime_type: attachedImage.file.type || "image/png", data: b64 }],
-          attachments: [
-            {
-              name: attachedImage.name,
-              type: "image",
-              mimeType: attachedImage.file.type || "image/png",
-              sizeBytes: attachedImage.file.size,
-              previewUrl: attachedImage.previewUrl,
-            },
-          ],
-        };
-      } catch {
-        // fallback caso leitura falhe
-      }
-      if (!finalMsg) {
-        finalMsg = "Analise esta imagem em detalhes.";
-      }
-      setAttachedImage(null);
-    }
-
-    onSendMessage(finalMsg, !voiceActive, extra);
-    setInput("");
-    if (textareaRef.current) {
-      textareaRef.current.style.height = "auto";
-    }
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      handleSend();
-    }
-  };
-
-  const handleCopyMessage = (id: string, text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedMessageId(id);
-    setTimeout(() => setCopiedMessageId(null), 2000);
-  };
-
-  // Saudação dinâmica por período do dia
-  const getGreeting = (name: string) => {
-    const hour = new Date().getHours();
-    if (hour >= 5 && hour < 12) return `Bom dia, ${name}.`;
-    if (hour >= 12 && hour < 18) return `Boa tarde, ${name}.`;
-    return `Boa noite, ${name}.`;
-  };
-
-  // Reproduzir áudio (TTS) com sintetizador nativo do navegador / WebView
   const handleSpeakMessage = (id: string, text: string) => {
-    if (!("speechSynthesis" in window)) return;
+    if (!("speechSynthesis" in window)) {
+      toast("Síntese de voz indisponível neste sistema.", { variant: "error" });
+      return;
+    }
     if (speakingMessageId === id) {
       window.speechSynthesis.cancel();
       setSpeakingMessageId(null);
@@ -429,192 +410,153 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     }
     window.speechSynthesis.cancel();
     setSpeakingMessageId(id);
-
-    const cleanText = text.replace(/[*_`#]/g, "").trim();
-    const utterance = new SpeechSynthesisUtterance(cleanText);
+    const utterance = new SpeechSynthesisUtterance(text.replace(/[*_`#>]/g, "").trim());
     utterance.lang = "pt-BR";
     utterance.rate = 1.05;
-
-    const voices = window.speechSynthesis.getVoices();
-    const ptVoice = voices.find((v) => v.lang.includes("pt") || v.lang.includes("BR"));
+    const ptVoice = window.speechSynthesis.getVoices().find((v) => v.lang.includes("pt") || v.lang.includes("BR"));
     if (ptVoice) utterance.voice = ptVoice;
-
     utterance.onend = () => setSpeakingMessageId(null);
     utterance.onerror = () => setSpeakingMessageId(null);
-
     window.speechSynthesis.speak(utterance);
   };
 
-  // Editar pergunta (preenche no composer e foca)
+  // Para a fala ao desmontar
+  useEffect(() => () => window.speechSynthesis?.cancel(), []);
+
   const handleEditMessage = (text: string) => {
     setInput(text);
-    if (textareaRef.current) {
-      textareaRef.current.focus();
-      setTimeout(adjustTextareaHeight, 20);
-    }
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    });
   };
 
-  // Regenerar resposta do Charlie
   const handleRegenerateMessage = (msgIdx: number) => {
     for (let i = msgIdx - 1; i >= 0; i--) {
-      if (messages[i].type === "user_message" && messages[i].content) {
-        if (onRegenerate) {
-          onRegenerate(messages[msgIdx].id);
-        } else {
-          onSendMessage(messages[i].content, !voiceActive);
-        }
+      if (displayMessages[i].type === "user_message" && displayMessages[i].content) {
+        if (onRegenerate) onRegenerate(displayMessages[msgIdx].id);
+        else onSendMessage(displayMessages[i].content, !voiceActive);
         return;
       }
     }
   };
 
-  // Controles de Janela Nativa (Tauri)
-  const handleMinimize = async () => {
-    try {
-      await invoke("minimize_window");
-    } catch {
-      // Browser fallback
-    }
-  };
-
-  const handleToggleMaximize = async () => {
-    try {
-      await invoke("toggle_maximize_window");
-    } catch {
-      // Browser fallback
-    }
-  };
-
-  const handleClose = async () => {
-    try {
-      await invoke("close_window");
-    } catch {
-      // Browser fallback
-    }
-  };
-
-  // Upload/Anexo de arquivo e imagem
-  const handleFileAttach = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      if (file.type.startsWith("image/")) {
-        processImageFile(file);
-      } else {
-        const promptText = `Analise o arquivo '${file.name}':\n`;
-        setInput((prev) => (prev ? `${prev}\n${promptText}` : promptText));
-      }
-      textareaRef.current?.focus();
-    }
-    e.target.value = "";
-  };
-
-  const suggestions = [
-    { label: "Analisa meu projeto", prompt: "Analise a estrutura do projeto atual e me dê um resumo." },
-    { label: "Abre o Chrome", prompt: "Abre o Google Chrome para mim." },
-    { label: "Pesquisa as notícias", prompt: "Pesquise as principais notícias e novidades em tecnologia de hoje." },
-    { label: "Como está o desempenho?", prompt: "Como está o desempenho atual do processador e memória do meu computador?" },
-  ];
-
-  const displayMessages = useMemo((): Message[] => {
-    return messages.filter((m: Message) => {
-      const isTransientNotice =
-        m.content?.trim() === "Comando de dispositivo enviado para execução no seu computador." &&
-        (!m.tools || m.tools.length === 0) &&
-        !m.widget;
-      return !isTransientNotice;
+  const windowAction = (cmd: string) => () => {
+    invoke(cmd).catch(() => {
+      /* fora do Tauri (preview no navegador) */
     });
-  }, [messages]);
+  };
 
-  const isEmptyState = displayMessages.length === 0;
+  const cleanArtifacts = useMemo(
+    () =>
+      (activeArtifacts || []).filter(
+        (art) =>
+          !art.name.startsWith("Charlie_exec_") &&
+          !art.path?.includes("Charlie_exec_") &&
+          !art.name.toLowerCase().endsWith(".tmp") &&
+          !art.name.toLowerCase().endsWith(".log")
+      ),
+    [activeArtifacts]
+  );
+
+  const showThinkingRow =
+    isLoading && (displayMessages.length === 0 || displayMessages[displayMessages.length - 1].type === "user_message");
+
+  const composer = (variant: "hero" | "dock") => (
+    <Composer
+      value={input}
+      onChange={setInput}
+      onSend={handleSend}
+      onStop={onStopGeneration}
+      isLoading={isLoading}
+      voiceActive={voiceActive}
+      onToggleVoice={() => setVoiceActive((v) => !v)}
+      variant={variant}
+      textareaRef={textareaRef}
+    />
+  );
 
   return (
-    <div className="flex-1 flex flex-col h-full bg-[#161618] relative overflow-hidden">
-      {/* ================================================================
-          1. HEADER NATIVO COM ÁREA DE ARRASTE E CONTROLES DE JANELA
-          ================================================================ */}
+    <div className="flex-1 flex flex-col h-full min-w-0 bg-[var(--ink-2)] relative overflow-hidden">
+      {/* ================= Barra de título (área de arraste) ================= */}
       <header
         data-tauri-drag-region
-        className="min-h-[52px] border-b border-white/[0.06] flex items-center justify-between px-4 sm:px-6 select-none bg-[#161618] shrink-0 z-10"
+        className="h-[52px] flex items-center justify-between gap-3 pl-5 pr-2 border-b border-[var(--hairline)] select-none shrink-0 relative z-10 bg-[var(--ink-2)]"
       >
-        <div data-tauri-drag-region className="flex items-center gap-2.5 text-[13px] text-[var(--text-muted)] cursor-default min-w-0 max-w-[calc(100vw-360px)]">
-          <img
-            src="/logo.png"
-            alt="Charlie"
-            className="w-4 h-4 object-contain object-center shrink-0"
-          />
-          <span
-            className="font-medium text-[var(--text-secondary)] truncate"
-            title={currentThreadName || "Charlie"}
-          >
-            {currentThreadName || "Charlie"}
+        <div data-tauri-drag-region className="flex items-center gap-2.5 min-w-0 flex-1">
+          <span data-tauri-drag-region className="label-mono text-[var(--text-dim)] shrink-0">
+            Chat
           </span>
+          <span data-tauri-drag-region className="text-[var(--text-dim)] shrink-0">/</span>
+          <span
+            data-tauri-drag-region
+            className="text-[13px] font-medium text-[var(--text-primary)] truncate"
+            title={currentThreadName || "Nova conversa"}
+          >
+            {currentThreadName || "Nova conversa"}
+          </span>
+          {isLoading && (
+            <span className="flex items-center gap-1.5 shrink-0 label-mono text-[var(--signal)]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--signal)] animate-pulse" />
+              gerando
+            </span>
+          )}
         </div>
 
-        {/* Controles de Janela Sutis */}
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 shrink-0">
           {onToggleWorkspace && (
             <button
               type="button"
               onClick={onToggleWorkspace}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-sm)] text-xs font-mono transition cursor-pointer mr-1.5 border ${
+              className={`h-8 px-2.5 flex items-center gap-1.5 rounded-[8px] text-[12px] transition-colors cursor-pointer border ${
                 isWorkspaceOpen
-                  ? "bg-white/[0.14] text-zinc-100 border-white/[0.24] shadow-sm"
-                  : "bg-white/[0.04] text-zinc-400 hover:text-zinc-200 border-white/[0.06] hover:bg-white/[0.08]"
+                  ? "bg-white/[0.1] text-white border-white/[0.14]"
+                  : "text-[var(--text-secondary)] hover:text-white border-[var(--hairline)] hover:bg-white/[0.05]"
               }`}
-              title="Alternar visualização do Agent Workspace operacional"
+              title="Abrir o Agent Workspace"
             >
               <LayoutDashboard className="w-3.5 h-3.5" />
               <span>Workspace</span>
-              {hasActiveWorkspace && (
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse ml-0.5" />
-              )}
+              {hasActiveWorkspace && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />}
             </button>
           )}
-
           {onOpenShortcuts && (
             <button
               type="button"
               onClick={onOpenShortcuts}
-              className="p-1.5 rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-white/[0.06] transition-colors cursor-pointer mr-1"
-              title="Central de Atalhos (Ctrl+/)"
+              className="w-8 h-8 flex items-center justify-center rounded-[8px] text-[var(--text-muted)] hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+              title="Atalhos de teclado (Ctrl+/)"
+              aria-label="Atalhos de teclado"
             >
               <Keyboard className="w-3.5 h-3.5" />
             </button>
           )}
-
+          <span className="w-px h-4 bg-[var(--hairline-strong)] mx-1.5" />
           <button
             type="button"
-            onClick={() => setVoiceActive(!voiceActive)}
-            className={`p-1.5 rounded-[var(--radius-sm)] transition-colors cursor-pointer mr-2 ${
-              voiceActive
-                ? "text-[var(--accent)] bg-[var(--accent-soft-bg)]"
-                : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-white/[0.06]"
-            }`}
-            title={voiceActive ? "Resposta por voz ativada" : "Modo silencioso (apenas texto)"}
-          >
-            {voiceActive ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-          </button>
-
-          <button
-            type="button"
-            onClick={handleMinimize}
-            className="w-7 h-7 flex items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-white/[0.06] transition-colors cursor-pointer"
+            onClick={windowAction("minimize_window")}
+            className="w-9 h-8 flex items-center justify-center rounded-[8px] text-[var(--text-muted)] hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+            aria-label="Minimizar"
             title="Minimizar"
           >
             <Minus className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
-            onClick={handleToggleMaximize}
-            className="w-7 h-7 flex items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-white/[0.06] transition-colors cursor-pointer"
+            onClick={windowAction("toggle_maximize_window")}
+            className="w-9 h-8 flex items-center justify-center rounded-[8px] text-[var(--text-muted)] hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+            aria-label="Maximizar ou restaurar"
             title="Maximizar"
           >
             <Square className="w-3 h-3" />
           </button>
           <button
             type="button"
-            onClick={handleClose}
-            className="w-7 h-7 flex items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--danger)]/15 transition-colors cursor-pointer"
+            onClick={windowAction("close_window")}
+            className="w-9 h-8 flex items-center justify-center rounded-[8px] text-[var(--text-muted)] hover:text-white hover:bg-[#E5484D] transition-colors cursor-pointer"
+            aria-label="Fechar"
             title="Fechar"
           >
             <X className="w-3.5 h-3.5" />
@@ -622,623 +564,348 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         </div>
       </header>
 
-      {/* ================================================================
-          2. ESTADO VAZIO (ASSISTANT-VIEW CENTRALIZADO)
-          ================================================================ */}
       {isEmptyState ? (
-        <section className="flex-1 flex flex-col justify-center items-center p-6 sm:p-10 max-w-[700px] mx-auto w-full select-none animate-fade-in">
-          <div className="w-16 h-16 rounded-2xl bg-black border border-white/[0.08] flex items-center justify-center mb-6 overflow-hidden p-2.5 shrink-0">
-            <img
-              src="/logo.png"
-              alt="Charlie"
-              className="w-full h-full object-contain object-center"
-            />
-          </div>
-          <h1 className="greeting-title text-[28px] font-light text-[var(--text-primary)] mb-2 text-center tracking-tight">
-            {getGreeting(userName)}
-          </h1>
-          <h2 className="text-[16px] text-[var(--text-secondary)] mb-10 text-center font-normal">
-            O que vamos fazer agora?
-          </h2>
-
-          {/* Composer Centralizado com Suporte a Drag-and-Drop e Multimodalidade */}
+        /* ================= Tela inicial ================= */
+        <section className="grain relative flex-1 overflow-y-auto">
           <div
-            onDragOver={handleDragOver}
-            onDragLeave={handleDragLeave}
-            onDrop={handleDrop}
-            className={`w-full bg-[#1E1E20] border border-white/[0.06] rounded-[14px] p-4 transition-all focus-within:border-white/[0.12] focus-within:bg-[#222224] mb-6 ${
-              isDraggingOver ? "border-white/[0.14] bg-white/[0.04]" : "border-white/[0.06]"
-            }`}
-          >
-            {/* Preview de Imagem Anexada */}
-            {attachedImage && (
-              <div className="flex items-center gap-3 p-2 mb-3 rounded-[10px] bg-[#1A1A1E] border border-white/[0.06]">
-                <div className="relative w-12 h-12 rounded overflow-hidden border border-zinc-700 shrink-0 bg-black">
-                  <img
-                    src={attachedImage.previewUrl}
-                    alt={attachedImage.name}
-                    className="w-full h-full object-cover"
-                  />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="text-xs font-mono font-medium text-zinc-200 truncate">
-                    {attachedImage.name}
-                  </div>
-                  <div className="text-[10px] text-zinc-400">
-                    {attachedImage.sizeKb} KB • Análise visual multimodal
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setAttachedImage(null)}
-                  className="p-1 rounded text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition cursor-pointer"
-                  title="Remover imagem"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            )}
-
-            <textarea
-              ref={textareaRef}
-              rows={1}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              onPaste={handlePaste}
-              placeholder="Fala comigo ou cole/arraste uma imagem..."
-              disabled={isLoading}
-              className="w-full bg-transparent border-none text-[var(--text-primary)] text-[15px] leading-relaxed resize-none outline-none min-h-[26px] max-h-[120px] placeholder:text-white/40"
-            />
-            <div className="flex justify-between items-center mt-3">
-              <div className="flex gap-1 relative">
-                <button
-                  type="button"
-                  onClick={() => setShowPlusMenu(!showPlusMenu)}
-                  className="w-8 h-8 flex items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-white/[0.06] transition-colors cursor-pointer text-[16px]"
-                  title="Ações rápidas"
-                >
-                  <Plus className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="w-8 h-8 flex items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-white/[0.06] transition-colors cursor-pointer"
-                  title="Anexar imagem ou arquivo"
-                >
-                  <Paperclip className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setVoiceActive(!voiceActive)}
-                  className={`w-8 h-8 flex items-center justify-center rounded-[var(--radius-sm)] transition-colors cursor-pointer ${
-                    voiceActive
-                      ? "text-[var(--accent)] bg-[var(--accent-soft-bg)]"
-                      : "text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-white/[0.06]"
-                  }`}
-                  title={voiceActive ? "Resposta por voz ligada" : "Modo texto (silencioso)"}
-                >
-                  <Mic className="w-3.5 h-3.5" />
-                </button>
-
-                {/* Menu popup do botão + */}
-                {showPlusMenu && (
-                  <div className="absolute left-0 bottom-10 bg-[#1E1E20] border border-white/[0.08] rounded-[14px] p-1.5 shadow-xl z-30 min-w-[200px] text-xs space-y-0.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowPlusMenu(false);
-                        fileInputRef.current?.click();
-                      }}
-                      className="w-full text-left px-2.5 py-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/[0.06] flex items-center gap-2 transition cursor-pointer"
-                    >
-                      <Paperclip className="w-3.5 h-3.5 text-zinc-400" />
-                      <span>Anexar Imagem ou Arquivo</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowPlusMenu(false);
-                        invoke("manage_application", { app_name: "snippingtool", action: "open" }).catch(() => {});
-                      }}
-                      className="w-full text-left px-2.5 py-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/[0.06] flex items-center gap-2 transition cursor-pointer"
-                    >
-                      <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
-                      <span>Captura de Tela Rápida</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowPlusMenu(false);
-                        handleSend("Como está o desempenho e telemetria atual do meu computador?");
-                      }}
-                      className="w-full text-left px-2.5 py-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/[0.06] flex items-center gap-2 transition cursor-pointer"
-                    >
-                      <Terminal className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>Auditar Sistema & Hardware</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => handleSend()}
-                disabled={(!input.trim() && !attachedImage) || isLoading}
-                className="w-8 h-8 flex items-center justify-center rounded-[var(--radius-sm)] bg-zinc-100 hover:bg-white text-zinc-950 transition-colors disabled:opacity-30 disabled:hover:bg-zinc-100 shadow-sm cursor-pointer"
-                title="Enviar mensagem"
-              >
-                <ArrowUp className="w-4 h-4 stroke-[2.5]" />
-              </button>
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_60%_45%_at_50%_0%,rgba(139,124,255,0.09),transparent_70%)]"
+          />
+          <div className="relative z-[1] min-h-full flex flex-col justify-center max-w-[720px] mx-auto w-full px-8 py-10">
+            <div className="label-mono text-[var(--text-dim)] mb-4 animate-rise" style={{ animationDelay: "0ms" }}>
+              {now.toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "short" }).replace(/\./g, "")}
+              {" · "}
+              {now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
             </div>
-          </div>
+            <h1
+              className="font-display text-[56px] leading-[0.95] tracking-[-0.01em] text-[var(--text-primary)] mb-3 animate-rise"
+              style={{ animationDelay: "60ms" }}
+            >
+              <em className="not-italic">{getGreeting(userName).split(",")[0]},</em>{" "}
+              <em className="italic text-white/70">{getGreeting(userName).split(", ")[1]}</em>
+            </h1>
+            <p className="text-[15px] text-[var(--text-secondary)] mb-8 animate-rise" style={{ animationDelay: "120ms" }}>
+              O que vamos fazer agora? Converse, peça uma ação no PC ou comece com{" "}
+              <code className="font-mono text-[13px] text-[var(--signal)]">/agent</code> para uma missão.
+            </p>
 
-          {/* Sugestões Clicáveis */}
-          <div className="flex gap-2 flex-wrap justify-center">
-            {suggestions.map((s, idx) => (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => handleSend(s.prompt)}
-                className="px-4 py-2 bg-[var(--surface)] border border-[var(--border)] rounded-[var(--radius-md)] text-[var(--text-secondary)] text-[13px] cursor-pointer hover:bg-white/[0.06] hover:text-[var(--text-primary)] hover:border-[var(--text-muted)] transition-all font-sans"
-              >
-                {s.label}
-              </button>
-            ))}
+            <div className="animate-rise" style={{ animationDelay: "180ms" }}>
+              {composer("hero")}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 mt-5">
+              {suggestions.map((s, idx) => {
+                const Icon = s.icon;
+                return (
+                  <button
+                    key={s.label}
+                    type="button"
+                    disabled={isLoading}
+                    onClick={() => handleSend(s.prompt)}
+                    style={{ animationDelay: `${240 + idx * 50}ms` }}
+                    className="group animate-rise flex items-center gap-3 p-3 rounded-[12px] border border-[var(--hairline)] bg-white/[0.015] hover:bg-white/[0.04] hover:border-[var(--hairline-strong)] transition-colors text-left cursor-pointer disabled:opacity-50"
+                  >
+                    <span className="w-8 h-8 rounded-[9px] bg-white/[0.04] border border-[var(--hairline)] flex items-center justify-center shrink-0 text-[var(--text-secondary)] group-hover:text-white transition-colors">
+                      <Icon className="w-4 h-4" strokeWidth={1.7} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[13px] text-[var(--text-primary)] truncate">{s.label}</span>
+                      <span className="block label-mono text-[var(--text-dim)] mt-0.5">{s.hint}</span>
+                    </span>
+                    <ArrowRight className="w-3.5 h-3.5 text-[var(--text-dim)] opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition shrink-0" />
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-center gap-4 mt-8 label-mono text-[var(--text-dim)]">
+              <span>
+                <kbd className="text-[var(--text-muted)]">Ctrl K</kbd> paleta
+              </span>
+              <span>
+                <kbd className="text-[var(--text-muted)]">Ctrl N</kbd> nova conversa
+              </span>
+              <span>
+                <kbd className="text-[var(--text-muted)]">Ctrl /</kbd> atalhos
+              </span>
+            </div>
           </div>
         </section>
       ) : (
-        /* ================================================================
-            3. ESTADO ATIVO (LISTA DE MENSAGENS COM ROLAGEM VERTICAL)
-            ================================================================ */
-        <div className="flex-1 flex flex-col h-full overflow-hidden">
-          <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-6 space-y-6">
-            {displayMessages.map((m: Message, idx: number) => {
-              const isUser = m.type === "user_message";
-              const messageId = m.id || `msg-${idx}`;
-              const isCopied = copiedMessageId === messageId;
-              const isSpeaking = speakingMessageId === messageId;
-
-              return (
-                <div
-                  key={messageId}
-                  className={`group flex flex-col ${isUser ? "items-end" : "items-start"} space-y-1.5`}
-                >
-                  <div
-                    className={`flex gap-3.5 max-w-[85%] ${
-                      isUser ? "flex-row-reverse" : "flex-row"
-                    }`}
-                  >
-                    {!isUser && (
-                      <div className="w-8 h-8 rounded-xl bg-black border border-white/[0.08] flex items-center justify-center shrink-0 mt-0.5 select-none overflow-hidden p-1.5">
-                        <img
-                          src="/logo.png"
-                          alt="Charlie"
-                          className="w-full h-full object-contain object-center"
-                        />
+        /* ================= Conversa ================= */
+        <div className="flex-1 flex flex-col min-h-0 relative">
+          <div
+            ref={scrollRef}
+            onScroll={handleScroll}
+            role="log"
+            aria-live="polite"
+            aria-busy={isLoadingThread}
+            aria-label="Mensagens da conversa"
+            className="flex-1 overflow-y-auto scroll-stable"
+          >
+            <div className="max-w-[780px] mx-auto w-full px-8 pt-8 pb-6">
+              {isLoadingThread ? (
+                <div className="space-y-9" aria-label="Carregando mensagens">
+                  {[0, 1, 2].map((i) => (
+                    <div key={i} className="space-y-9">
+                      <div className="flex justify-end">
+                        <div className="skeleton h-10 w-[42%]" />
                       </div>
-                    )}
+                      <div className="space-y-2.5">
+                        <div className="skeleton h-3 w-24" />
+                        <div className="skeleton h-3.5 w-[94%]" />
+                        <div className="skeleton h-3.5 w-[86%]" />
+                        <div className="skeleton h-3.5 w-[58%]" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="space-y-8">
+                  {displayMessages.map((m, idx) => {
+                    const isUser = m.type === "user_message";
+                    const messageId = m.id || `msg-${idx}`;
+                    const isCopied = copiedMessageId === messageId;
+                    const isSpeaking = speakingMessageId === messageId;
+                    const actionsReady = !m.streaming && Boolean(m.content);
+                    const showArtifacts =
+                      !isUser &&
+                      cleanArtifacts.length > 0 &&
+                      ["workspace", "relatório", "entregue", ".md"].some((k) => m.content?.toLowerCase().includes(k));
 
-                    <div
-                      className={`px-4 py-3 rounded-2xl text-[14px] leading-relaxed transition-all ${
-                        isUser
-                          ? "bg-white text-black border border-white/10"
-                          : "bg-[#1E1E20] border border-white/[0.06] text-[#F3F4F6]"
-                      }`}
-                    >
-                      {isUser ? (
-                        <div className="space-y-2 select-text">
-                          {m.attachments && m.attachments.length > 0 && (
-                            <div className="flex flex-wrap gap-2">
-                              {m.attachments.map((att, aIdx) => (
-                                <div
-                                  key={att.id || aIdx}
-                                  className="flex items-center gap-2.5 p-2 rounded-[10px] bg-black/40 border border-white/[0.06] max-w-[260px]"
-                                >
-                                  {att.previewUrl ? (
-                                    <img
-                                      src={att.previewUrl}
-                                      alt={att.name}
-                                      className="w-10 h-10 rounded object-cover border border-white/10 shrink-0"
-                                    />
-                                  ) : (
-                                    <div className="w-8 h-8 rounded bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-300 text-xs font-mono shrink-0">
-                                      IMG
-                                    </div>
-                                  )}
-                                  <div className="min-w-0">
-                                    <div className="text-xs font-mono font-medium text-zinc-200 truncate">
-                                      {att.name}
-                                    </div>
-                                    <div className="text-[10px] text-zinc-400">
-                                      {att.sizeBytes ? `${Math.max(1, Math.round(att.sizeBytes / 1024))} KB` : "Anexo"}
-                                    </div>
+                    if (isUser) {
+                      return (
+                        <div key={messageId} className="group flex flex-col items-end">
+                          <div className="max-w-[78%] rounded-[16px] rounded-br-[6px] bg-[var(--ink-4)] border border-[var(--hairline)] px-4 py-2.5 text-[14px] leading-relaxed text-[var(--text-primary)] selectable">
+                            {m.attachments && m.attachments.length > 0 && (
+                              <div className="flex flex-wrap gap-2 mb-2">
+                                {m.attachments.map((att, aIdx) => (
+                                  <div
+                                    key={att.id || aIdx}
+                                    className="flex items-center gap-2 h-11 pl-1 pr-2.5 rounded-[9px] bg-black/25 border border-[var(--hairline)] max-w-[240px]"
+                                  >
+                                    {att.previewUrl ? (
+                                      <img src={att.previewUrl} alt="" width="36" height="36" className="w-9 h-9 rounded-[6px] object-cover shrink-0" />
+                                    ) : (
+                                      <span className="w-9 h-9 rounded-[6px] bg-white/[0.05] flex items-center justify-center shrink-0">
+                                        <FileText className="w-4 h-4 text-[var(--text-secondary)]" />
+                                      </span>
+                                    )}
+                                    <span className="min-w-0">
+                                      <span className="block text-[12px] truncate">{att.name}</span>
+                                      <span className="block font-mono text-[10px] text-[var(--text-muted)]">
+                                        {att.sizeBytes ? `${Math.max(1, Math.round(att.sizeBytes / 1024))} KB` : "anexo"}
+                                      </span>
+                                    </span>
                                   </div>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                          <div className="whitespace-pre-wrap">{m.content}</div>
-                        </div>
-                      ) : (
-                        <div className="space-y-2 select-text">
-                          {/* Raciocínio Interno do Modelo (Thinking Block) */}
-                          {m.thought && (
-                            <ThinkingBlock
-                              thought={m.thought}
-                              isStreaming={Boolean(m.streaming && !m.content)}
-                            />
-                          )}
-
-                          {/* Ferramentas executadas com accordion expansível */}
-                          {m.tools && m.tools.length > 0 && (
-                            <div className="flex flex-col gap-1 mb-2">
-                              {m.tools.map((t: ToolCallInfo, tIdx: number) => (
-                                <ToolExecutionBadge key={tIdx} tool={t} />
-                              ))}
-                            </div>
-                          )}
-
-                          {/* Widget Estruturado (Generative UI) */}
-                          {m.widget && (
-                            <WidgetRegistry widget={m.widget} />
-                          )}
-
-                          {/* Rich content shared with the web chat */}
-                          <div className="max-w-none text-[var(--text-primary)]">
-                            {m.content ? (
-                              <RichContentRenderer
-                                content={m.content}
-                                isStreaming={Boolean(m.streaming)}
-                              />
-                            ) : m.streaming ? (
-                              <span className="text-[var(--text-muted)] flex items-center gap-2 italic py-0.5">
-                                <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" />
-                                Charlie está raciocinando...
-                              </span>
-                            ) : null}
-
-                            {m.streaming && m.content && (
-                              <span className="inline-block w-1.5 h-3.5 ml-1 bg-[var(--accent)] animate-pulse align-middle rounded-full" />
-                            )}
-                            {!isUser && !m.streaming && m.fallbackFrom && (
-                              <div
-                                className="mt-2 text-[11px] text-amber-300/90"
-                                title="O modelo planejado falhou e um modelo de contingência respondeu."
-                              >
-                                ⚠ Respondido por {m.model || "modelo de contingência"} (o {m.fallbackFrom} falhou)
+                                ))}
                               </div>
                             )}
-                            {/* Cartão de Artefato Conectado ao Workspace (apenas para entregas reais) */}
-                            {(() => {
-                              const cleanArtifacts = (activeArtifacts || []).filter(
-                                (art) =>
-                                  !art.name.startsWith("Charlie_exec_") &&
-                                  !art.path?.includes("Charlie_exec_") &&
-                                  !art.name.toLowerCase().endsWith(".tmp") &&
-                                  !art.name.toLowerCase().endsWith(".log")
-                              );
-                              const shouldShow =
-                                cleanArtifacts.length > 0 &&
-                                !isUser &&
-                                (m.content?.toLowerCase().includes("workspace") ||
-                                  m.content?.toLowerCase().includes("relatório") ||
-                                  m.content?.toLowerCase().includes("entregue") ||
-                                  m.content?.toLowerCase().includes(".md"));
-                              if (!shouldShow) return null;
-                              return (
-                                <div className="mt-3 pt-3 border-t border-white/[0.08] space-y-2">
-                                  <div className="text-[11px] font-mono text-zinc-400 uppercase tracking-wider flex items-center gap-1.5">
-                                    <Sparkles className="w-3 h-3 text-indigo-400" />
-                                    <span>Trabalho Produzido no Workspace</span>
-                                  </div>
-                                  {cleanArtifacts.slice(-2).map((art) => (
-                                    <div
-                                      key={art.id}
-                                      onClick={() => {
-                                        if (!isWorkspaceOpen && onToggleWorkspace) onToggleWorkspace();
-                                        if (onOpenArtifact) onOpenArtifact(art.id);
-                                      }}
-                                      className="p-2.5 rounded-lg bg-[#0C0D12] border border-indigo-500/25 hover:border-indigo-400/50 flex items-center justify-between gap-3 cursor-pointer transition group shadow-sm"
-                                    >
-                                      <div className="flex items-center gap-2.5 min-w-0">
-                                        <span className="w-6 h-6 rounded-lg bg-white/[0.06] border border-white/[0.08] flex items-center justify-center shrink-0"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg></span>
-                                        <div className="min-w-0">
-                                          <div className="text-xs font-mono font-medium text-zinc-200 group-hover:text-white transition truncate">
-                                            {art.name}
-                                          </div>
-                                          <div className="text-[10px] text-zinc-400">
-                                            {Math.round((art.sizeBytes || 0) / 1024) || 1} KB • Disponível para consulta no painel lateral
-                                          </div>
-                                        </div>
-                                      </div>
-                                      <button
-                                        type="button"
-                                        className="px-2.5 py-1 rounded bg-indigo-500/20 text-indigo-300 group-hover:bg-indigo-500 group-hover:text-white text-xs font-mono transition flex items-center gap-1 shrink-0"
-                                      >
-                                        <span>Abrir</span>
-                                        <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
-                                      </button>
-                                    </div>
-                                  ))}
-                                </div>
-                              );
-                            })()}
+                            {/* Arquivos de texto anexados ficam no prompt enviado, mas não poluem o balão */}
+                            <div className="whitespace-pre-wrap break-words">
+                              {m.content.split("\n\n---\nArquivo anexado:")[0]}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-0.5 mt-1 h-7 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 touch-visible transition-opacity">
+                            <span className="font-mono text-[10px] text-[var(--text-dim)] mr-1.5 tabular-nums">
+                              {formatTime(m.createdAt)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleEditMessage(m.content.split("\n\n---\nArquivo anexado:")[0])}
+                              className={actionBtn}
+                              title="Editar e reenviar"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              Editar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyMessage(messageId, m.content)}
+                              className={actionBtn}
+                              title="Copiar"
+                            >
+                              {isCopied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                              {isCopied ? "Copiado" : "Copiar"}
+                            </button>
                           </div>
                         </div>
-                      )}
-                    </div>
-                  </div>
+                      );
+                    }
 
-                  {/* Barra de Ações Flutuante Externa (Hover Action Toolbar) */}
-                  <div
-                    className={`flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity select-none ${
-                      isUser ? "pr-1" : "pl-10"
-                    }`}
-                  >
-                    {isUser ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => handleEditMessage(m.content)}
-                          className="flex items-center gap-1 px-2 py-0.5 rounded-[var(--radius-sm)] text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-white/[0.06] transition-colors cursor-pointer"
-                          title="Editar e reenviar pergunta"
-                        >
-                          <Pencil className="w-3 h-3" />
-                          <span>Editar</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleCopyMessage(messageId, m.content)}
-                          className="flex items-center gap-1 px-2 py-0.5 rounded-[var(--radius-sm)] text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-white/[0.06] transition-colors cursor-pointer"
-                          title="Copiar pergunta"
-                        >
-                          {isCopied ? (
-                            <>
-                              <Check className="w-3 h-3 text-[var(--success)]" />
-                              <span className="text-[var(--success)]">Copiado</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3 h-3" />
-                              <span>Copiar</span>
-                            </>
+                    return (
+                      <article key={messageId} className="group relative">
+                        {/* Rótulo técnico do assistente */}
+                        <div className="flex items-center gap-2 mb-2.5 h-5">
+                          <span className="w-5 h-5 rounded-[6px] bg-black border border-[var(--hairline-strong)] flex items-center justify-center overflow-hidden p-[3px]">
+                            <img src="/logo.png" alt="" width="14" height="14" className="w-full h-full object-contain" />
+                          </span>
+                          <span className="label-mono text-[var(--text-secondary)]">Charlie</span>
+                          {m.createdAt && (
+                            <span className="font-mono text-[10px] text-[var(--text-dim)] tabular-nums">{formatTime(m.createdAt)}</span>
                           )}
-                        </button>
-                      </>
-                    ) : (
-                      !m.streaming &&
-                      m.content && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => handleCopyMessage(messageId, m.content)}
-                            className="flex items-center gap-1 px-2 py-0.5 rounded-[var(--radius-sm)] text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-white/[0.06] transition-colors cursor-pointer"
-                            title="Copiar resposta"
-                          >
-                            {isCopied ? (
-                              <>
-                                <Check className="w-3 h-3 text-[var(--success)]" />
-                                <span className="text-[var(--success)]">Copiado</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="w-3 h-3" />
-                                <span>Copiar</span>
-                              </>
+                          {m.model && !m.streaming && (
+                            <span className="font-mono text-[10px] text-[var(--text-dim)] truncate">· {m.model}</span>
+                          )}
+                          {m.status === "cancelled" && <span className="label-mono text-amber-300/80">· interrompido</span>}
+                          {m.status === "failed" && <span className="label-mono text-rose-300/90">· falhou</span>}
+                        </div>
+
+                        <div className="selectable space-y-3 text-[var(--text-primary)]">
+                          {m.thought && (
+                            <ThinkingBlock thought={m.thought} isStreaming={Boolean(m.streaming && !m.content)} />
+                          )}
+
+                          {m.tools && m.tools.length > 0 && (
+                            <div className="flex flex-col gap-1.5">
+                              {m.tools.map((t, tIdx) => (
+                                <ToolExecutionBadge key={t.call_id || tIdx} tool={t} />
+                              ))}
+                            </div>
+                          )}
+
+                          {m.widget && <WidgetRegistry widget={m.widget} />}
+
+                          <div className="prose-charlie max-w-none">
+                            {m.content ? (
+                              <RichContentRenderer content={m.content} isStreaming={Boolean(m.streaming)} />
+                            ) : m.streaming ? (
+                              <span className="flex items-center gap-2 text-[13px] text-[var(--text-muted)] h-6">
+                                <span className="flex gap-1">
+                                  {[0, 1, 2].map((d) => (
+                                    <span
+                                      key={d}
+                                      className="w-1 h-1 rounded-full bg-[var(--signal)] animate-pulse"
+                                      style={{ animationDelay: `${d * 160}ms` }}
+                                    />
+                                  ))}
+                                </span>
+                                raciocinando
+                              </span>
+                            ) : null}
+                            {m.streaming && m.content && (
+                              <span className="inline-block w-[7px] h-[15px] ml-0.5 bg-[var(--signal)] align-[-2px] animate-pulse rounded-[1px]" />
                             )}
-                          </button>
+                          </div>
 
+                          {!m.streaming && m.fallbackFrom && (
+                            <div
+                              className="text-[11.5px] text-amber-200/80"
+                              title="O modelo planejado falhou e um modelo de contingência respondeu."
+                            >
+                              Respondido por {m.model || "modelo de contingência"} — o {m.fallbackFrom} falhou.
+                            </div>
+                          )}
+
+                          {showArtifacts && (
+                            <div className="pt-1 space-y-1.5">
+                              <div className="label-mono text-[var(--text-dim)] flex items-center gap-1.5">
+                                <Sparkles className="w-3 h-3 text-[var(--signal)]" />
+                                Produzido no workspace
+                              </div>
+                              {cleanArtifacts.slice(-2).map((art) => (
+                                <button
+                                  key={art.id}
+                                  type="button"
+                                  onClick={() => {
+                                    if (!isWorkspaceOpen && onToggleWorkspace) onToggleWorkspace();
+                                    onOpenArtifact?.(art.id);
+                                  }}
+                                  className="group/art w-full p-2.5 rounded-[10px] bg-[var(--ink-3)] border border-[var(--hairline)] hover:border-[var(--signal)]/40 flex items-center gap-3 text-left cursor-pointer transition-colors"
+                                >
+                                  <span className="w-8 h-8 rounded-[8px] bg-[var(--signal-dim)] flex items-center justify-center shrink-0">
+                                    <FileText className="w-4 h-4 text-[var(--signal)]" />
+                                  </span>
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block text-[12.5px] font-medium truncate">{art.name}</span>
+                                    <span className="block font-mono text-[10px] text-[var(--text-muted)]">
+                                      {Math.round((art.sizeBytes || 0) / 1024) || 1} KB · abrir no painel
+                                    </span>
+                                  </span>
+                                  <ArrowRight className="w-3.5 h-3.5 text-[var(--text-muted)] group-hover/art:text-white group-hover/art:translate-x-0.5 transition shrink-0" />
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Ações: altura sempre reservada (sem layout shift ao terminar o streaming) */}
+                        <div
+                          className={`flex items-center gap-0.5 mt-2 -ml-2 h-7 transition-opacity ${
+                            actionsReady
+                              ? "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 touch-visible"
+                              : "invisible"
+                          }`}
+                          aria-hidden={!actionsReady}
+                        >
                           <button
                             type="button"
-                            onClick={() => handleSpeakMessage(messageId, m.content)}
-                            className={`flex items-center gap-1 px-2 py-0.5 rounded-[var(--radius-sm)] text-[11px] transition-colors cursor-pointer ${
-                              isSpeaking
-                                ? "text-[var(--accent)] bg-[var(--accent-soft-bg)] font-medium"
-                                : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-white/[0.06]"
-                            }`}
-                            title={isSpeaking ? "Parar áudio" : "Ouvir resposta (TTS)"}
+                            tabIndex={actionsReady ? 0 : -1}
+                            onClick={() => handleCopyMessage(messageId, m.content)}
+                            className={actionBtn}
                           >
-                            <Volume2
-                              className={`w-3 h-3 ${isSpeaking ? "animate-pulse" : ""}`}
-                            />
-                            <span>{isSpeaking ? "Parar" : "Ouvir"}</span>
+                            {isCopied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                            {isCopied ? "Copiado" : "Copiar"}
                           </button>
-
                           <button
                             type="button"
+                            tabIndex={actionsReady ? 0 : -1}
+                            onClick={() => handleSpeakMessage(messageId, m.content)}
+                            aria-pressed={isSpeaking}
+                            className={`${actionBtn} ${isSpeaking ? "!text-[var(--signal)] bg-[var(--signal-dim)]" : ""}`}
+                          >
+                            <Volume2 className={`w-3 h-3 ${isSpeaking ? "animate-pulse" : ""}`} />
+                            {isSpeaking ? "Parar" : "Ouvir"}
+                          </button>
+                          <button
+                            type="button"
+                            tabIndex={actionsReady ? 0 : -1}
                             onClick={() => handleRegenerateMessage(idx)}
-                            className="flex items-center gap-1 px-2 py-0.5 rounded-[var(--radius-sm)] text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-white/[0.06] transition-colors cursor-pointer"
-                            title="Regenerar esta resposta"
+                            disabled={isLoading}
+                            className={`${actionBtn} disabled:opacity-40 disabled:cursor-not-allowed`}
                           >
                             <RotateCcw className="w-3 h-3" />
-                            <span>Regenerar</span>
+                            Regenerar
                           </button>
-                        </>
-                      )
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+                        </div>
+                      </article>
+                    );
+                  })}
 
-            {isLoading &&
-              (messages.length === 0 ||
-                messages[messages.length - 1].type === "user_message") && (
-                <div className="flex gap-3.5 justify-start animate-fade-in">
-                  <div className="w-8 h-8 rounded-xl bg-black border border-white/[0.08] flex items-center justify-center shrink-0 mt-0.5 select-none overflow-hidden p-1.5">
-                    <img
-                      src="/logo.png"
-                      alt="Charlie"
-                      className="w-full h-full object-contain object-center"
-                    />
-                  </div>
-                  <div className="bg-[#1E1E20] border border-white/[0.06] px-4 py-3 rounded-[14px] flex items-center gap-2 text-[13px] text-white/50">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" />
-                    <span>Charlie está pensando...</span>
-                  </div>
-                </div>
-              )}
-
-            <div ref={messagesEndRef} />
-          </div>
-
-          {/* Composer Ancorado no Rodapé com Multimodalidade */}
-          <div className="p-4 border-t border-white/[0.06] bg-[#161618]">
-            <div
-              onDragOver={handleDragOver}
-              onDragLeave={handleDragLeave}
-              onDrop={handleDrop}
-              className={`max-w-[800px] mx-auto w-full bg-[#1E1E20] border rounded-[14px] p-3.5 transition-all focus-within:border-white/[0.14] focus-within:bg-[#222224] ${
-                isDraggingOver ? "border-white/[0.14] bg-white/[0.04]" : "border-white/[0.06]"
-              }`}
-            >
-              {/* Preview de Imagem Anexada */}
-              {attachedImage && (
-                <div className="flex items-center gap-3 p-2 mb-2.5 rounded-[10px] bg-[#1A1A1E] border border-white/[0.06]">
-                  <div className="relative w-12 h-12 rounded overflow-hidden border border-zinc-700 shrink-0 bg-black">
-                    <img
-                      src={attachedImage.previewUrl}
-                      alt={attachedImage.name}
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="text-xs font-mono font-medium text-zinc-200 truncate">
-                      {attachedImage.name}
-                    </div>
-                    <div className="text-[10px] text-zinc-400">
-                      {attachedImage.sizeKb} KB • Imagem para análise multimodal
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setAttachedImage(null)}
-                    className="p-1 rounded text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition cursor-pointer"
-                    title="Remover imagem"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              )}
-
-              <textarea
-                ref={textareaRef}
-                rows={1}
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={handleKeyDown}
-                onPaste={handlePaste}
-                placeholder="Fala comigo ou cole/arraste uma imagem..."
-                disabled={isLoading}
-                className="w-full bg-transparent border-none text-[var(--text-primary)] text-[14px] leading-relaxed resize-none outline-none min-h-[24px] max-h-[120px] placeholder:text-white/40"
-              />
-              <div className="flex justify-between items-center mt-2.5">
-                <div className="flex gap-1 relative">
-                  <button
-                    type="button"
-                    onClick={() => setShowPlusMenu(!showPlusMenu)}
-                    className="w-8 h-8 flex items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-white/[0.06] transition-colors cursor-pointer text-[16px]"
-                    title="Ações rápidas"
-                  >
-                    <Plus className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="w-8 h-8 flex items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-white/[0.06] transition-colors cursor-pointer"
-                    title="Anexar imagem ou arquivo"
-                  >
-                    <Paperclip className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setVoiceActive(!voiceActive)}
-                    className={`w-8 h-8 flex items-center justify-center rounded-[var(--radius-sm)] transition-colors cursor-pointer ${
-                      voiceActive
-                        ? "text-[var(--accent)] bg-[var(--accent-soft-bg)]"
-                        : "text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-white/[0.06]"
-                    }`}
-                    title={voiceActive ? "Resposta por voz ligada" : "Modo texto (silencioso)"}
-                  >
-                    <Mic className="w-3.5 h-3.5" />
-                  </button>
-
-                  {/* Menu popup do botão + */}
-                  {showPlusMenu && (
-                    <div className="absolute left-0 bottom-10 bg-[#1E1E20] border border-white/[0.08] rounded-[14px] p-1.5 shadow-xl z-30 min-w-[200px] text-xs space-y-0.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowPlusMenu(false);
-                          fileInputRef.current?.click();
-                        }}
-                        className="w-full text-left px-2.5 py-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/[0.06] flex items-center gap-2 transition cursor-pointer"
-                      >
-                        <Paperclip className="w-3.5 h-3.5 text-zinc-400" />
-                        <span>Anexar Imagem ou Arquivo</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowPlusMenu(false);
-                          invoke("manage_application", { app_name: "snippingtool", action: "open" }).catch(() => {});
-                        }}
-                        className="w-full text-left px-2.5 py-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/[0.06] flex items-center gap-2 transition cursor-pointer"
-                      >
-                        <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
-                        <span>Captura de Tela Rápida</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowPlusMenu(false);
-                          handleSend("Como está o desempenho e telemetria atual do meu computador?");
-                        }}
-                        className="w-full text-left px-2.5 py-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/[0.06] flex items-center gap-2 transition cursor-pointer"
-                      >
-                        <Terminal className="w-3.5 h-3.5 text-emerald-400" />
-                        <span>Auditar Sistema & Hardware</span>
-                      </button>
+                  {showThinkingRow && (
+                    <div className="flex items-center gap-2 h-5 animate-fade-in">
+                      <span className="w-5 h-5 rounded-[6px] bg-black border border-[var(--hairline-strong)] flex items-center justify-center">
+                        <Loader2 className="w-3 h-3 animate-spin text-[var(--signal)]" />
+                      </span>
+                      <span className="label-mono text-[var(--text-muted)]">Charlie está pensando…</span>
                     </div>
                   )}
                 </div>
-
-                {isLoading && onStopGeneration ? (
-                  <button
-                    type="button"
-                    onClick={onStopGeneration}
-                    className="h-8 px-3 flex items-center justify-center gap-1.5 rounded-[var(--radius-sm)] bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 text-xs font-medium transition-colors shadow-sm cursor-pointer"
-                    title="Interromper geração da resposta"
-                  >
-                    <Square className="w-3 h-3 fill-current" />
-                    <span>Parar</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => handleSend()}
-                    disabled={(!input.trim() && !attachedImage) || isLoading}
-                    className="w-8 h-8 flex items-center justify-center rounded-[var(--radius-sm)] bg-zinc-100 hover:bg-white text-zinc-950 transition-colors disabled:opacity-30 disabled:hover:bg-zinc-100 shadow-sm cursor-pointer"
-                    title="Enviar mensagem"
-                  >
-                    <ArrowUp className="w-4 h-4 stroke-[2.5]" />
-                  </button>
-                )}
-              </div>
+              )}
             </div>
+          </div>
+
+          {/* Ir para o fim (aparece só quando o usuário rolou para cima) */}
+          {!isPinnedToBottom && (
+            <button
+              type="button"
+              onClick={() => scrollToBottom(true)}
+              className="absolute left-1/2 -translate-x-1/2 z-20 h-8 pl-2 pr-3 flex items-center gap-1.5 rounded-full bg-[var(--ink-4)]/95 backdrop-blur border border-[var(--hairline-strong)] text-[12px] text-[var(--text-secondary)] hover:text-white shadow-[0_10px_30px_-8px_rgba(0,0,0,0.8)] animate-pop cursor-pointer"
+              style={{ bottom: 140 }}
+            >
+              <span className="w-5 h-5 rounded-full bg-white text-black flex items-center justify-center">
+                <ArrowDown className="w-3 h-3 stroke-[2.5]" />
+              </span>
+              {isLoading ? "Acompanhar resposta" : "Ir para o fim"}
+            </button>
+          )}
+
+          {/* Composer ancorado */}
+          <div className="shrink-0 px-8 pb-5 pt-2 bg-gradient-to-t from-[var(--ink-2)] via-[var(--ink-2)] to-transparent">
+            <div className="max-w-[780px] mx-auto w-full">{composer("dock")}</div>
           </div>
         </div>
       )}
-
-      {/* Input de Arquivo Oculto para imagens e documentos */}
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/*,.txt,.md,.json,.py,.ts,.tsx,.csv"
-        onChange={handleFileAttach}
-        className="hidden"
-      />
     </div>
   );
 };

@@ -16,6 +16,7 @@ import {
 } from '../services/chatStream';
 import { api } from '../services/api';
 import { generateUUID } from '../utils/formatters';
+import { toast } from '../utils/toast';
 
 interface SendInternalOptions {
   skipUserMessageSave?: boolean;
@@ -40,7 +41,13 @@ export function useChat() {
   messagesRef.current = messages;
   const threadsRef = useRef<Thread[]>([]);
   threadsRef.current = threads;
+  const activeThreadIdRef = useRef<string | null>(null);
+  activeThreadIdRef.current = activeThreadId;
   const streamingThreadIdRef = useRef<string | null>(null);
+  // Exclusões adiadas (janela de "Desfazer"): id -> função que confirma no servidor.
+  const pendingDeletesRef = useRef<Map<string, { timer: ReturnType<typeof setTimeout>; commit: () => void }>>(
+    new Map()
+  );
 
   // Monitor connection status
   useEffect(() => {
@@ -62,6 +69,12 @@ export function useChat() {
   // Cleanup on pagehide or beforeunload
   useEffect(() => {
     const handleExit = () => {
+      // Confirma imediatamente exclusões que ainda estavam na janela de "Desfazer".
+      pendingDeletesRef.current.forEach(({ timer, commit }) => {
+        clearTimeout(timer);
+        commit();
+      });
+      pendingDeletesRef.current.clear();
       if (abortControllerRef.current) {
         abortControllerRef.current.abort();
         abortControllerRef.current = null;
@@ -82,7 +95,9 @@ export function useChat() {
   const refreshThreads = useCallback(
     async (options?: { q?: string; includeArchived?: boolean }) => {
       try {
-        const list = await ThreadsService.getThreads(options);
+        const raw = await ThreadsService.getThreads(options);
+        const pending = pendingDeletesRef.current;
+        const list = pending.size ? raw.filter((t) => !pending.has(t.id)) : raw;
         setThreads(list);
         return list;
       } catch (e) {
@@ -201,60 +216,133 @@ export function useChat() {
     [activeThreadId]
   );
 
-  // Rename thread
+  // Rename thread — otimista, com rollback se o servidor recusar
   const renameThread = useCallback(async (threadId: string, newName: string) => {
-    if (!newName.trim()) return;
-    await ThreadsService.updateThreadName(threadId, newName.trim());
+    const name = newName.trim();
+    if (!name) return;
+    const previous = threadsRef.current.find((t) => t.id === threadId);
+    if (!previous || previous.name === name) return;
     setThreads((prev) =>
-      prev.map((t) =>
-        t.id === threadId
-          ? { ...t, name: newName.trim(), updatedAt: new Date().toISOString() }
-          : t
-      )
+      prev.map((t) => (t.id === threadId ? { ...t, name, updatedAt: new Date().toISOString() } : t))
     );
+    const ok = await ThreadsService.updateThreadName(threadId, name);
+    if (!ok) {
+      setThreads((prev) => prev.map((t) => (t.id === threadId ? { ...t, name: previous.name } : t)));
+      toast('Não foi possível renomear a conversa.', { variant: 'error' });
+    }
   }, []);
 
-  // Pin / Unpin thread
+  // Pin / Unpin thread — otimista, com rollback
   const togglePinThread = useCallback(async (threadId: string) => {
     const target = threadsRef.current.find((t) => t.id === threadId);
-    const nextPinned = !(target?.isPinned ?? false);
-    setThreads((prev) =>
-      prev.map((t) => (t.id === threadId ? { ...t, isPinned: nextPinned } : t))
-    );
-    await ThreadsService.updateThread(threadId, { is_pinned: nextPinned });
+    if (!target) return;
+    const nextPinned = !target.isPinned;
+    const apply = (pinned: boolean) =>
+      setThreads((prev) => prev.map((t) => (t.id === threadId ? { ...t, isPinned: pinned } : t)));
+    apply(nextPinned);
+    const updated = await ThreadsService.updateThread(threadId, { is_pinned: nextPinned });
+    if (!updated) {
+      apply(!nextPinned);
+      toast('Não foi possível atualizar a conversa.', { variant: 'error' });
+    }
   }, []);
 
-  // Archive / Unarchive thread
+  // Archive / Unarchive thread — otimista, com rollback e "Desfazer"
   const toggleArchiveThread = useCallback(
-    async (threadId: string) => {
+    async (threadId: string, options?: { silent?: boolean }) => {
       const target = threadsRef.current.find((t) => t.id === threadId);
-      const nextArchived = !(target?.isArchived ?? false);
-      setThreads((prev) =>
-        prev.map((t) => (t.id === threadId ? { ...t, isArchived: nextArchived } : t))
-      );
-      await ThreadsService.updateThread(threadId, { is_archived: nextArchived });
-      if (nextArchived && activeThreadId === threadId) {
-        const remaining = threadsRef.current.filter(
-          (t) => t.id !== threadId && !t.isArchived
-        );
+      if (!target) return;
+      const nextArchived = !target.isArchived;
+      const wasActive = activeThreadId === threadId;
+      const apply = (archived: boolean) =>
+        setThreads((prev) => prev.map((t) => (t.id === threadId ? { ...t, isArchived: archived } : t)));
+
+      apply(nextArchived);
+      if (nextArchived && wasActive) {
+        const remaining = threadsRef.current.filter((t) => t.id !== threadId && !t.isArchived);
         setActiveThreadId(remaining.length > 0 ? remaining[0].id : null);
+      }
+
+      const updated = await ThreadsService.updateThread(threadId, { is_archived: nextArchived });
+      if (!updated) {
+        apply(!nextArchived);
+        if (wasActive) setActiveThreadId(threadId);
+        toast('Não foi possível arquivar a conversa.', { variant: 'error' });
+        return;
+      }
+      if (!options?.silent) {
+        toast(nextArchived ? 'Conversa arquivada' : 'Conversa restaurada', {
+          variant: 'success',
+          action: {
+            label: 'Desfazer',
+            onClick: () => {
+              apply(!nextArchived);
+              if (wasActive) setActiveThreadId(threadId);
+              ThreadsService.updateThread(threadId, { is_archived: !nextArchived }).then((res) => {
+                if (!res) {
+                  apply(nextArchived);
+                  toast('Não foi possível desfazer.', { variant: 'error' });
+                }
+              });
+            },
+          },
+        });
       }
     },
     [activeThreadId]
   );
 
-  // Delete thread
+  // Delete thread — some da lista na hora; o servidor só é chamado após a janela de "Desfazer".
   const deleteThread = useCallback(
-    async (threadId: string) => {
-      await ThreadsService.deleteThread(threadId);
-      setThreads((prev) => {
-        const next = prev.filter((t) => t.id !== threadId);
-        if (activeThreadId === threadId) {
-          setActiveThreadId(next.length > 0 ? next[0].id : null);
-        }
-        return next;
+    (threadId: string) => {
+      const snapshot = threadsRef.current;
+      const index = snapshot.findIndex((t) => t.id === threadId);
+      const thread = snapshot[index];
+      if (!thread || pendingDeletesRef.current.has(threadId)) return;
+      const wasActive = activeThreadId === threadId;
+
+      const restore = () => {
+        setThreads((prev) => {
+          if (prev.some((t) => t.id === threadId)) return prev;
+          const next = [...prev];
+          next.splice(Math.min(index, next.length), 0, thread);
+          return next;
+        });
+      };
+
+      setThreads((prev) => prev.filter((t) => t.id !== threadId));
+      if (wasActive) {
+        const remaining = snapshot.filter((t) => t.id !== threadId && !t.isArchived);
+        setActiveThreadId(remaining.length > 0 ? remaining[0].id : null);
+      }
+
+      const commit = () => {
+        pendingDeletesRef.current.delete(threadId);
+        ThreadsService.deleteThread(threadId)
+          .then(() => StorageService.clearDraft(threadId))
+          .catch((err) => {
+            console.warn('Erro ao excluir thread remotamente:', err);
+            restore();
+            toast('Não foi possível excluir a conversa. Ela foi restaurada.', { variant: 'error' });
+          });
+      };
+      const timer = setTimeout(commit, 5000);
+      pendingDeletesRef.current.set(threadId, { timer, commit });
+
+      toast(`"${thread.name || 'Conversa'}" excluída`, {
+        duration: 5000,
+        action: {
+          label: 'Desfazer',
+          onClick: () => {
+            const pending = pendingDeletesRef.current.get(threadId);
+            if (!pending) return;
+            clearTimeout(pending.timer);
+            pendingDeletesRef.current.delete(threadId);
+            restore();
+            if (wasActive) setActiveThreadId(threadId);
+          },
+        },
       });
-      StorageService.clearDraft(threadId);
     },
     [activeThreadId]
   );
@@ -804,8 +892,21 @@ export function useChat() {
   // Clear current chat
   const clearCurrentChat = useCallback(async () => {
     if (!activeThreadId) return;
+    const threadId = activeThreadId;
+    const previous = messagesRef.current;
     setMessages([]);
-    StorageService.setCachedMessages(activeThreadId, []);
+    StorageService.setCachedMessages(threadId, []);
+    if (previous.length > 0) {
+      toast('Mensagens removidas da tela', {
+        action: {
+          label: 'Desfazer',
+          onClick: () => {
+            StorageService.setCachedMessages(threadId, previous);
+            if (activeThreadIdRef.current === threadId) setMessages(previous);
+          },
+        },
+      });
+    }
   }, [activeThreadId]);
 
   const activeThread = threads.find((t) => t.id === activeThreadId) || null;

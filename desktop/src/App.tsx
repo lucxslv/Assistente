@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { Sidebar } from "./components/Sidebar";
 import { ChatArea } from "./components/ChatArea";
 import { SettingsModal, TabType } from "./components/SettingsModal";
@@ -36,6 +36,10 @@ import { AgentEnvironment } from "./components/agent/AgentEnvironment";
 import { ApiTargetBanner } from "./components/ApiTargetBanner";
 import { useAgentRuntime, agentRuntimeStore } from "./services/agentRuntimeStore";
 import { startDeviceHeartbeat, stopDeviceHeartbeat } from "./services/deviceHeartbeat";
+import { toast } from "./services/toast";
+import { Toaster } from "./components/ui/Toaster";
+
+const DELETE_UNDO_MS = 5000;
 
 export function App() {
   const [activeView, setActiveView] = useState<"chat" | "agent">("chat");
@@ -56,7 +60,10 @@ export function App() {
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
   const [isMobilePairOpen, setIsMobilePairOpen] = useState(false);
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(() => getStoredUser());
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [isLoadingThread, setIsLoadingThread] = useState(false);
+  // Conversa recém-criada: não há o que buscar, evita piscar o skeleton.
+  const skipFetchThreadRef = useRef<string | null>(null);
+  const pendingDeletesRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const [settings, setSettings] = useState<Settings | null>(null);
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
   const [localMetrics, setLocalMetrics] = useState<LocalSystemMetrics | undefined>();
@@ -74,10 +81,7 @@ export function App() {
   }, []);
 
   const showToast = useCallback((msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage((current) => (current === msg ? null : current));
-    }, 2800);
+    toast(msg);
   }, []);
 
   // Telemetria do hardware local do computador (Tauri / Win32)
@@ -167,7 +171,8 @@ export function App() {
   const loadThreads = useCallback(async () => {
     try {
       const data = await fetchThreads();
-      setThreads(data);
+      const pending = pendingDeletesRef.current;
+      setThreads(pending.size ? data.filter((t) => !pending.has(t.id)) : data);
       if (!hasInitializedRef.current) {
         hasInitializedRef.current = true;
         // Sessão limpa e vazia por padrão ao inicializar. As conversas anteriores
@@ -251,16 +256,28 @@ export function App() {
   useEffect(() => {
     if (!activeThreadId) {
       setMessages([]);
+      setIsLoadingThread(false);
+      return;
+    }
+
+    if (skipFetchThreadRef.current === activeThreadId) {
+      skipFetchThreadRef.current = null;
+      setIsLoadingThread(false);
       return;
     }
 
     let isMounted = true;
+    setIsLoadingThread(true);
     fetchThreadSteps(activeThreadId)
       .then((steps) => {
         if (isMounted) setMessages(steps);
       })
       .catch((err) => {
         console.error("Erro ao carregar mensagens:", err);
+        if (isMounted) toast("Não foi possível carregar esta conversa", { variant: "error" });
+      })
+      .finally(() => {
+        if (isMounted) setIsLoadingThread(false);
       });
 
     return () => {
@@ -282,6 +299,7 @@ export function App() {
       setIsLoading(true);
       const newThread = await createThread("Nova conversa");
       setThreads((prev) => [newThread, ...prev.filter((t) => t.id !== newThread.id)]);
+      skipFetchThreadRef.current = newThread.id;
       setActiveThreadId(newThread.id);
       setMessages([]);
       showToast("Nova conversa iniciada");
@@ -383,8 +401,21 @@ export function App() {
       // Ctrl + L: Limpar mensagens da tela
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "l") {
         e.preventDefault();
+        if (messages.length === 0) return;
+        const snapshot = messages;
+        const threadAtClear = activeThreadId;
         setMessages([]);
-        showToast("Histórico da tela limpo");
+        toast("Mensagens removidas da tela", {
+          action: {
+            label: "Desfazer",
+            onClick: () => {
+              setActiveThreadId((current) => {
+                if (current === threadAtClear) setMessages(snapshot);
+                return current;
+              });
+            },
+          },
+        });
         return;
       }
 
@@ -436,33 +467,101 @@ export function App() {
     isCommandPaletteOpen,
     isShortcutsOpen,
     messages,
+    activeThreadId,
+    activeView,
     handleNewThread,
+    handleOpenMobilePair,
     showToast,
   ]);
 
   const handleRenameThread = async (id: string, newName: string) => {
+    const previous = threads.find((t) => t.id === id)?.name;
     setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, name: newName } : t)));
     try {
       await renameThread(id, newName);
     } catch (err) {
       console.error("Erro ao renomear conversa:", err);
+      setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, name: previous ?? t.name } : t)));
+      toast("Não foi possível renomear a conversa", { variant: "error" });
     }
   };
 
-  const handleDeleteThread = async (id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
+  // Exclusão otimista: some da lista na hora e só é confirmada no servidor
+  // depois da janela de "Desfazer".
+  const commitDelete = useCallback(async (thread: Thread, index: number) => {
+    pendingDeletesRef.current.delete(thread.id);
     try {
-      await deleteThread(id);
-      setThreads((prev) => prev.filter((t) => t.id !== id));
-      if (activeThreadId === id) {
-        const remaining = threads.filter((t) => t.id !== id);
-        setActiveThreadId(remaining.length > 0 ? remaining[0].id : null);
-        if (remaining.length === 0) setMessages([]);
-      }
+      await deleteThread(thread.id);
     } catch (err) {
       console.error("Erro ao excluir conversa:", err);
+      setThreads((prev) => {
+        if (prev.some((t) => t.id === thread.id)) return prev;
+        const next = [...prev];
+        next.splice(Math.min(index, next.length), 0, thread);
+        return next;
+      });
+      toast("Não foi possível excluir a conversa", { variant: "error" });
     }
+  }, []);
+
+  const handleDeleteThread = (id: string) => {
+    const index = threads.findIndex((t) => t.id === id);
+    if (index < 0 || pendingDeletesRef.current.has(id)) return;
+    const thread = threads[index];
+    const wasActive = activeThreadId === id;
+
+    setThreads((prev) => prev.filter((t) => t.id !== id));
+    if (wasActive) {
+      setActiveThreadId(null);
+      setMessages([]);
+    }
+
+    const timer = setTimeout(() => commitDelete(thread, index), DELETE_UNDO_MS);
+    pendingDeletesRef.current.set(id, timer);
+
+    toast(`"${thread.name || "Conversa"}" excluída`, {
+      duration: DELETE_UNDO_MS,
+      action: {
+        label: "Desfazer",
+        onClick: () => {
+          const pending = pendingDeletesRef.current.get(id);
+          if (!pending) return;
+          clearTimeout(pending);
+          pendingDeletesRef.current.delete(id);
+          setThreads((prev) => {
+            if (prev.some((t) => t.id === id)) return prev;
+            const next = [...prev];
+            next.splice(Math.min(index, next.length), 0, thread);
+            return next;
+          });
+          if (wasActive) setActiveThreadId(id);
+        },
+      },
+    });
   };
+
+  // Se a janela fechar durante a janela de "Desfazer", confirma as exclusões.
+  useEffect(() => {
+    const flush = () => {
+      pendingDeletesRef.current.forEach((timer, id) => {
+        clearTimeout(timer);
+        deleteThread(id).catch(() => {});
+      });
+      pendingDeletesRef.current.clear();
+    };
+    window.addEventListener("beforeunload", flush);
+    return () => window.removeEventListener("beforeunload", flush);
+  }, []);
+
+  const handleSelectThread = useCallback(
+    (id: string) => {
+      if (id === activeThreadId) return;
+      setMessages([]);
+      setIsLoadingThread(true);
+      setActiveThreadId(id);
+    },
+    [activeThreadId]
+  );
 
   const handleStopGeneration = useCallback(async () => {
     abortControllerRef.current?.abort();
@@ -773,14 +872,7 @@ export function App() {
       <div className="flex h-screen w-screen bg-black text-[#F2F3F5] font-sans select-none overflow-hidden">
         <ApiTargetBanner />
         <AuthGatekeeper onSuccess={handleAuthSuccess} />
-
-        {/* Banner de Feedback Rápido (Toast) */}
-        {toastMessage && (
-          <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 px-4 py-2.5 rounded-[14px] bg-[#1E1E20] border border-white/[0.08] shadow-[0_12px_36px_rgba(0,0,0,0.6)] text-[12.5px] font-medium text-white animate-fade-in pointer-events-none select-none">
-            <span className="w-2 h-2 rounded-full bg-white/60 shrink-0"></span>
-            <span>{toastMessage}</span>
-          </div>
-        )}
+        <Toaster />
       </div>
     );
   }
@@ -794,9 +886,7 @@ export function App() {
       <Sidebar
         threads={threads}
         activeThreadId={activeThreadId}
-        onSelectThread={(id) => {
-          setActiveThreadId(id);
-        }}
+        onSelectThread={handleSelectThread}
         onNewThread={() => {
           handleNewThread();
         }}
@@ -831,6 +921,8 @@ export function App() {
             <ChatArea
               messages={messages}
               isLoading={isLoading}
+              isLoadingThread={isLoadingThread && messages.length === 0}
+              threadKey={activeThreadId}
               onSendMessage={handleSendMessage}
               onStopGeneration={handleStopGeneration}
               onRegenerate={handleRegenerate}
@@ -898,7 +990,7 @@ export function App() {
         onClose={() => setIsCommandPaletteOpen(false)}
         threads={threads}
         onSelectThread={(id) => {
-          setActiveThreadId(id);
+          handleSelectThread(id);
           setIsCommandPaletteOpen(false);
         }}
         onNewThread={() => {
@@ -918,14 +1010,7 @@ export function App() {
           setIsCommandPaletteOpen(false);
         }}
       />
-
-      {/* Banner de Feedback Rápido (Toast) */}
-      {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 px-4 py-2.5 rounded-[14px] bg-[#1E1E20] border border-white/[0.08] shadow-[0_12px_36px_rgba(0,0,0,0.6)] text-[12.5px] font-medium text-white animate-fade-in pointer-events-none select-none">
-          <span className="w-2 h-2 rounded-full bg-white/60 shrink-0"></span>
-          <span>{toastMessage}</span>
-        </div>
-      )}
+        <Toaster />
     </div>
   );
 }

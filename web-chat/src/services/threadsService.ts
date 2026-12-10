@@ -1,4 +1,4 @@
-import { api } from './api';
+import { api, ApiError } from './api';
 import { StorageService } from './storage';
 import { FileAttachment, Message, MessageStatus, Thread } from '../types/chat';
 
@@ -122,20 +122,24 @@ export const ThreadsService = {
     }
   },
 
-  async updateThreadName(id: string, name: string): Promise<void> {
-    await this.updateThread(id, { name });
+  async updateThreadName(id: string, name: string): Promise<boolean> {
+    const updated = await this.updateThread(id, { name });
+    if (!updated) return false;
     const current = StorageService.getCachedThreads();
-    const updated = current.map((t) =>
+    const next = current.map((t) =>
       t.id === id ? { ...t, name, updatedAt: new Date().toISOString() } : t
     );
-    StorageService.setCachedThreads(updated);
+    StorageService.setCachedThreads(next);
+    return true;
   },
 
+  /** Exclui no servidor; lança erro em caso de falha para permitir rollback otimista. */
   async deleteThread(id: string): Promise<void> {
     try {
       await api.delete(`/threads/${id}`);
     } catch (err) {
-      console.warn('Erro ao excluir thread remotamente:', err);
+      // 404: a conversa só existia localmente (criada offline) ou já foi removida.
+      if (!(err instanceof ApiError && err.status === 404)) throw err;
     }
     const current = StorageService.getCachedThreads();
     StorageService.setCachedThreads(current.filter((t) => t.id !== id));

@@ -1,4 +1,4 @@
-﻿import React, { useEffect } from 'react';
+﻿import React, { useEffect, useRef } from 'react';
 import { Sparkles, Code, Brain, PenTool, HelpCircle } from 'lucide-react';
 import { Message, CharlieAIStatus } from '../../types/chat';
 import { MessageItem } from './MessageItem';
@@ -12,6 +12,8 @@ interface MessageFeedProps {
   userAvatarUrl?: string;
   charlieStatus: CharlieAIStatus;
   isStreaming: boolean;
+  /** Carregando o histórico da conversa (exibe skeleton com dimensões fixas). */
+  isLoading?: boolean;
   onSelectPrompt: (prompt: string) => void;
   onRetryAssistant?: (msg: Message) => void;
   onRegenerateAssistant?: (msg: Message) => void;
@@ -26,6 +28,7 @@ export const MessageFeed: React.FC<MessageFeedProps> = ({
   userAvatarUrl,
   charlieStatus,
   isStreaming,
+  isLoading = false,
   onSelectPrompt,
   onRetryAssistant,
   onRegenerateAssistant,
@@ -36,9 +39,21 @@ export const MessageFeed: React.FC<MessageFeedProps> = ({
   const { containerRef, isScrolledUp, unreadCount, scrollToBottom, onNewContent } =
     useAutoScroll<HTMLDivElement>();
 
+  // Reage apenas a conteúdo NOVO no fim do feed (nova mensagem ou tokens chegando).
+  // Mudanças em mensagens antigas (feedback, edição de status) não mexem no scroll.
+  const last = messages[messages.length - 1];
+  const tailSignature = `${messages.length}:${last?.id ?? ''}:${last?.content?.length ?? 0}:${last?.tools?.length ?? 0}`;
+  const prevLengthRef = useRef(0);
   useEffect(() => {
-    if (messages.length > 0) onNewContent(isStreaming);
-  }, [messages, isStreaming, onNewContent]);
+    if (messages.length === 0) {
+      prevLengthRef.current = 0;
+      return;
+    }
+    const isNewMessage = messages.length > prevLengthRef.current;
+    prevLengthRef.current = messages.length;
+    onNewContent(!isNewMessage);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tailSignature, onNewContent]);
 
   const starterPrompts = [
     { icon: Brain, title: 'Raciocínio & Planejamento', prompt: 'Analise este problema e me ajude a estruturar um plano de ação passo a passo com prós e contras.' },
@@ -54,12 +69,30 @@ export const MessageFeed: React.FC<MessageFeedProps> = ({
         role="log"
         aria-live="polite"
         aria-label="Histórico de mensagens"
-        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-3 sm:px-6 py-4 sm:py-6 space-y-3 select-text"
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden scroll-stable overscroll-contain px-3 sm:px-6 py-4 sm:py-6 space-y-3 select-text [overflow-anchor:auto]"
       >
-        {messages.length === 0 ? (
+        {isLoading ? (
+          <div className="w-full max-w-4xl mx-auto space-y-6 py-2" aria-busy="true" aria-label="Carregando mensagens">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="space-y-6">
+                <div className="flex justify-end px-2 sm:px-4">
+                  <div className="skeleton h-11 w-[46%] max-w-[320px]" />
+                </div>
+                <div className="flex gap-3 px-2 sm:px-4">
+                  <div className="skeleton w-8 h-8 shrink-0 rounded-xl" />
+                  <div className="flex-1 space-y-2 max-w-[78%]">
+                    <div className="skeleton h-3.5 w-[92%]" />
+                    <div className="skeleton h-3.5 w-[80%]" />
+                    <div className="skeleton h-3.5 w-[55%]" />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : messages.length === 0 ? (
           <div className="min-h-full flex flex-col items-center justify-center max-w-xl mx-auto px-3 sm:px-4 py-8 text-center animate-fade-in">
             <div className="w-14 h-14 rounded-xl bg-white flex items-center justify-center mb-4 shrink-0 overflow-hidden p-1.5">
-              <img src="/logo-dark.png" alt="Charlie" className="w-full h-full object-contain object-center" width="48" height="48" />
+              <img src="/logo-dark.png" alt="" className="w-full h-full object-contain object-center" width="48" height="48" />
             </div>
             <h2 className="text-lg font-semibold tracking-tight text-white mb-1.5">Charlie</h2>
             <p className="text-xs text-white/40 max-w-sm mb-6 leading-relaxed">
@@ -73,13 +106,13 @@ export const MessageFeed: React.FC<MessageFeedProps> = ({
                 {starterPrompts.map((item, idx) => {
                   const Icon = item.icon;
                   return (
-                    <button
+                    <button type="button"
                       key={idx}
                       onClick={() => {
                         hapticFeedback.light();
                         onSelectPrompt(item.prompt);
                       }}
-                      className="p-4 rounded-[14px] bg-[#1E1E20] border border-white/[0.06] hover:border-white/[0.10] hover:bg-[#222224] transition-colors flex items-start gap-3 text-left cursor-pointer"
+                      className="min-h-[72px] p-4 rounded-[14px] bg-[#1E1E20] border border-white/[0.06] hover:border-white/[0.10] hover:bg-[#222224] active:scale-[0.99] transition flex items-start gap-3 text-left cursor-pointer"
                     >
                       <span className="w-8 h-8 rounded-lg bg-white/[0.06] text-white/70 flex items-center justify-center shrink-0 mt-0.5">
                         <Icon className="w-4 h-4 stroke-[1.7]" />

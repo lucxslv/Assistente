@@ -1,4 +1,4 @@
-﻿import React, { useState, useMemo, useEffect, useRef } from 'react';
+﻿import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import {
   Plus,
   Search,
@@ -10,14 +10,13 @@ import {
   LogOut,
   Shield,
   Pin,
+  PinOff,
   Archive,
+  ArchiveRestore,
   Settings,
   ChevronRight,
   ChevronDown,
-
-
-
-
+  PanelLeft,
 } from 'lucide-react';
 import { Thread, ConnectionStatus } from '../../types/chat';
 import { User } from '../../types/auth';
@@ -46,22 +45,28 @@ interface SidebarProps {
   isAdmin?: boolean;
 }
 
+type NavId = 'chats' | 'pinned' | 'archived';
+
 type NavItem = {
-  id: string;
+  id: NavId;
   label: string;
   icon: React.ElementType;
-  badge?: number | string;
-  chevron?: boolean;
+  badge?: number;
 };
+
+const isMobileViewport = () => typeof window !== 'undefined' && window.innerWidth < 768;
+
+/** Evento global para focar a busca de conversas (usado pelo campo de busca do Header). */
+export const FOCUS_THREAD_SEARCH_EVENT = 'charlie:focus-thread-search';
 
 export const Sidebar: React.FC<SidebarProps> = ({
   isOpen,
   isCollapsed,
-  onToggleCollapse: _onToggleCollapse,
+  onToggleCollapse,
   onClose,
   threads,
   activeThreadId,
-  connectionStatus: _connectionStatus,
+  connectionStatus,
   user,
   onSelectThread,
   onNewThread,
@@ -75,216 +80,324 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isAdmin = false,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
-  const [showArchived, setShowArchived] = useState(false);
+  const [activeNav, setActiveNav] = useState<NavId>('chats');
   const [threadToRename, setThreadToRename] = useState<Thread | null>(null);
-  const [threadToDelete, setThreadToDelete] = useState<string | null>(null);
+  const [openSwipeId, setOpenSwipeId] = useState<string | null>(null);
   const [drawerDragX, setDrawerDragX] = useState<number | null>(null);
   const drawerTouchRef = useRef<{ startX: number; startY: number } | null>(null);
   const isDraggingDrawer = useRef(false);
-  const [activeNav, setActiveNav] = useState<string>('chats');
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // Keyboard shortcut N — guard when modal/input is active
+  const showArchived = activeNav === 'archived';
+  const pinnedViewActive = activeNav === 'pinned';
+
+  // Atalho N (nova conversa) — ignorado quando há input focado ou modal aberto
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const el = document.activeElement as HTMLElement | null;
-      const isInput =
-        el?.tagName === 'INPUT' || el?.tagName === 'TEXTAREA' || el?.isContentEditable;
+      const isInput = el?.tagName === 'INPUT' || el?.tagName === 'TEXTAREA' || el?.isContentEditable;
       const modalOpen = !!document.querySelector('[role="dialog"]');
-      if ((e.key === 'n' || e.key === 'N') && !isInput && !modalOpen && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (isInput || modalOpen || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === 'n' || e.key === 'N') {
         e.preventDefault();
         onNewThread();
+      } else if (e.key === '/') {
+        // "/" foca a busca de conversas
+        e.preventDefault();
+        searchInputRef.current?.focus();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onNewThread]);
 
-  const archivedCount = useMemo(() => threads.filter((t) => Boolean(t.isArchived)).length, [threads]);
+  // Busca disparada a partir do Header
+  useEffect(() => {
+    const handleFocusSearch = (e: Event) => {
+      const query = (e as CustomEvent<{ query?: string }>).detail?.query;
+      if (typeof query === 'string') setSearchQuery(query);
+      if (isCollapsed) onToggleCollapse();
+      requestAnimationFrame(() => searchInputRef.current?.focus({ preventScroll: true }));
+    };
+    window.addEventListener(FOCUS_THREAD_SEARCH_EVENT, handleFocusSearch);
+    return () => window.removeEventListener(FOCUS_THREAD_SEARCH_EVENT, handleFocusSearch);
+  }, [isCollapsed, onToggleCollapse]);
+
+  // Fecha qualquer linha com ações abertas ao fechar o drawer
+  useEffect(() => {
+    if (!isOpen) setOpenSwipeId(null);
+  }, [isOpen]);
+
+  const counts = useMemo(
+    () => ({
+      chats: threads.filter((t) => !t.isArchived).length,
+      pinned: threads.filter((t) => t.isPinned && !t.isArchived).length,
+      archived: threads.filter((t) => Boolean(t.isArchived)).length,
+    }),
+    [threads]
+  );
 
   const filteredThreads = useMemo(() => {
     const base = threads.filter((t) => (showArchived ? Boolean(t.isArchived) : !t.isArchived));
     if (!searchQuery.trim()) return base;
     const q = searchQuery.toLowerCase();
-    return base.filter((t) => t.name.toLowerCase().includes(q) || (t.preview && t.preview.toLowerCase().includes(q)));
+    return base.filter(
+      (t) => (t.name || '').toLowerCase().includes(q) || (t.preview && t.preview.toLowerCase().includes(q))
+    );
   }, [threads, searchQuery, showArchived]);
 
   const pinnedThreads = useMemo(
-    () => (showArchived ? [] : filteredThreads.filter((t) => Boolean(t.isPinned))),
-    [filteredThreads, showArchived]
+    () => (showArchived || pinnedViewActive ? [] : filteredThreads.filter((t) => Boolean(t.isPinned))),
+    [filteredThreads, showArchived, pinnedViewActive]
   );
-  const regularThreads = useMemo(
-    () => (showArchived ? filteredThreads : filteredThreads.filter((t) => !t.isPinned)),
-    [filteredThreads, showArchived]
-  );
-  const pinnedViewActive = activeNav === 'pinned';
-  const filteredForList = useMemo(() => {
-    if (pinnedViewActive) return filteredThreads.filter(t => Boolean(t.isPinned));
-    return regularThreads;
-  }, [filteredThreads, regularThreads, pinnedViewActive]);
-  const groupedThreads = useMemo(() => groupThreadsByPeriod(filteredForList), [filteredForList]);
+  const listThreads = useMemo(() => {
+    if (pinnedViewActive) return filteredThreads.filter((t) => Boolean(t.isPinned));
+    if (showArchived) return filteredThreads;
+    return filteredThreads.filter((t) => !t.isPinned);
+  }, [filteredThreads, showArchived, pinnedViewActive]);
+  const groupedThreads = useMemo(() => groupThreadsByPeriod(listThreads), [listThreads]);
 
+  const selectNav = useCallback(
+    (id: NavId) => {
+      hapticFeedback.light();
+      setActiveNav((current) => (current === id && id !== 'chats' ? 'chats' : id));
+      setOpenSwipeId(null);
+      if (isCollapsed) onToggleCollapse();
+    },
+    [isCollapsed, onToggleCollapse]
+  );
+
+  // ---------- Gesto de fechar o drawer (mobile) ----------
   const handleDrawerTouchStart = (e: React.TouchEvent) => {
-    if (window.innerWidth >= 768) return;
+    if (!isMobileViewport()) return;
     const touch = e.touches[0];
     drawerTouchRef.current = { startX: touch.clientX, startY: touch.clientY };
     isDraggingDrawer.current = false;
   };
   const handleDrawerTouchMove = (e: React.TouchEvent) => {
-    if (!drawerTouchRef.current || window.innerWidth >= 768) return;
+    if (!drawerTouchRef.current || !isMobileViewport() || openSwipeId) return;
     const touch = e.touches[0];
     const diffX = touch.clientX - drawerTouchRef.current.startX;
     const diffY = touch.clientY - drawerTouchRef.current.startY;
     if (Math.abs(diffX) > Math.abs(diffY) && Math.abs(diffX) > 10) {
       isDraggingDrawer.current = true;
-      if (diffX < 0) setDrawerDragX(diffX);
-      else setDrawerDragX(diffX * 0.15);
+      setDrawerDragX(diffX < 0 ? diffX : diffX * 0.15);
     }
   };
   const handleDrawerTouchEnd = () => {
-    if (drawerTouchRef.current && isDraggingDrawer.current) {
-      if (drawerDragX !== null && drawerDragX < -60) {
-        hapticFeedback.light();
-        onClose();
-      }
+    if (drawerTouchRef.current && isDraggingDrawer.current && drawerDragX !== null && drawerDragX < -60) {
+      hapticFeedback.light();
+      onClose();
     }
     drawerTouchRef.current = null;
     isDraggingDrawer.current = false;
     setDrawerDragX(null);
   };
 
-  const handleStartRename = (e: React.MouseEvent, thread: Thread) => {
-    e.stopPropagation();
-    setThreadToRename(thread);
-  };
-  const handleConfirmDelete = (e: React.MouseEvent, threadId: string) => {
-    e.stopPropagation();
-    hapticFeedback.warning();
-    onDeleteThread(threadId);
-    setThreadToDelete(null);
+  const closeOnMobile = () => {
+    if (isMobileViewport()) onClose();
   };
 
-  // Flat geometric nav — functional filters (coherent with thread actions)
+  const renderThread = (thread: Thread) => (
+    <SidebarThreadItem
+      key={thread.id}
+      thread={thread}
+      isActive={activeThreadId === thread.id}
+      isActionsOpen={openSwipeId === thread.id}
+      onActionsOpenChange={(open) => setOpenSwipeId(open ? thread.id : null)}
+      onSelect={() => {
+        hapticFeedback.select();
+        onSelectThread(thread.id);
+        closeOnMobile();
+      }}
+      onRename={() => {
+        setOpenSwipeId(null);
+        setThreadToRename(thread);
+      }}
+      onTogglePin={
+        onTogglePinThread
+          ? () => {
+              hapticFeedback.light();
+              setOpenSwipeId(null);
+              onTogglePinThread(thread.id);
+            }
+          : undefined
+      }
+      onToggleArchive={
+        onToggleArchiveThread
+          ? () => {
+              hapticFeedback.light();
+              setOpenSwipeId(null);
+              onToggleArchiveThread(thread.id);
+            }
+          : undefined
+      }
+      onDelete={() => {
+        hapticFeedback.warning();
+        setOpenSwipeId(null);
+        onDeleteThread(thread.id);
+      }}
+    />
+  );
+
   const primaryNav: NavItem[] = [
-    { id: 'chats', label: 'Conversas', icon: MessageSquare, badge: threads.filter(t => !t.isArchived).length || undefined },
-    { id: 'pinned', label: 'Fixadas', icon: Pin, badge: threads.filter(t => t.isPinned && !t.isArchived).length || undefined },
-    { id: 'archived', label: 'Arquivadas', icon: Archive, badge: archivedCount || undefined, chevron: true },
+    { id: 'chats', label: 'Conversas', icon: MessageSquare, badge: counts.chats || undefined },
+    { id: 'pinned', label: 'Fixadas', icon: Pin, badge: counts.pinned || undefined },
+    { id: 'archived', label: 'Arquivadas', icon: Archive, badge: counts.archived || undefined },
   ];
+
+  const emptyLabel = searchQuery
+    ? 'Nenhuma conversa encontrada.'
+    : showArchived
+    ? 'Nenhuma conversa arquivada.'
+    : pinnedViewActive
+    ? 'Nenhuma conversa fixada.'
+    : 'Nenhuma conversa ainda.';
 
   return (
     <>
-      {isOpen && (
-        <div
-          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-40 md:hidden"
-          onClick={() => {
-            hapticFeedback.light();
-            onClose();
-          }}
-          aria-hidden="true"
-          style={{ opacity: drawerDragX !== null && drawerDragX < 0 ? Math.max(0, 1 + drawerDragX / 280) : 1 }}
-        />
-      )}
+      {/* Overlay sempre montado no mobile: transição por opacidade, sem montar/desmontar nós */}
+      <div
+        className={`fixed inset-0 bg-black/60 backdrop-blur-sm z-40 md:hidden transition-opacity duration-200 ${
+          isOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        }`}
+        onClick={() => {
+          hapticFeedback.light();
+          onClose();
+        }}
+        aria-hidden="true"
+        style={
+          isOpen && drawerDragX !== null && drawerDragX < 0
+            ? { opacity: Math.max(0, 1 + drawerDragX / 280) }
+            : undefined
+        }
+      />
 
       <aside
         onTouchStart={handleDrawerTouchStart}
         onTouchMove={handleDrawerTouchMove}
         onTouchEnd={handleDrawerTouchEnd}
+        aria-label="Conversas"
         style={{
-          transform: drawerDragX !== null ? `translateX(${drawerDragX}px)` : undefined,
+          transform: drawerDragX !== null ? `translateX(${Math.min(0, drawerDragX)}px)` : undefined,
           transition: drawerDragX !== null ? 'none' : undefined,
         }}
-        className={`fixed md:static top-0 bottom-0 left-0 z-40 flex flex-col select-none border-r border-white/[0.06] bg-[#121214] transition-all duration-200 ease-out
+        className={`fixed md:static top-0 bottom-0 left-0 z-40 flex flex-col select-none border-r border-white/[0.06] bg-[#121214] transition-[transform,width] duration-200 ease-out overscroll-contain
           ${isOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}
-          ${isCollapsed ? 'md:w-[72px]' : 'w-[300px] md:w-[280px] lg:w-[320px] md:min-w-[280px] lg:min-w-[320px]'}
+          ${isCollapsed ? 'md:w-[72px] md:min-w-[72px]' : 'w-[min(320px,86vw)] md:w-[280px] lg:w-[320px] md:min-w-[280px] lg:min-w-[320px]'}
           md:rounded-l-[18px] overflow-hidden`}
       >
-        {/* Header — white solid square avatar + two-level text + chevron down */}
-        <div className="px-4 pt-[max(14px,env(safe-area-inset-top,0px))] pb-3 flex items-center justify-between gap-2 shrink-0">
+        {/* Header */}
+        <div
+          className={`pt-[max(14px,env(safe-area-inset-top,0px))] pb-3 flex items-center gap-2 shrink-0 ${
+            isCollapsed ? 'md:px-0 md:justify-center px-4 justify-between' : 'px-4 justify-between'
+          }`}
+        >
           <button
             type="button"
             onClick={() => onOpenProfile?.()}
-            className="flex items-center gap-3 min-w-0 text-left group flex-1 cursor-pointer"
+            className="tap flex items-center gap-3 min-w-0 text-left group flex-1 cursor-pointer rounded-[12px] md:flex-initial"
+            title="Perfil e configurações"
           >
-            <div className="w-9 h-9 rounded-[10px] bg-white flex items-center justify-center shrink-0 overflow-hidden p-1.5">
-              <img src="/logo-dark.png" alt="Charlie" className="w-full h-full object-contain object-center" width="36" height="36" />
+            <div className="relative w-9 h-9 rounded-[10px] bg-white flex items-center justify-center shrink-0 overflow-hidden p-1.5">
+              <img src="/logo-dark.png" alt="" className="w-full h-full object-contain object-center" width="36" height="36" />
+              <span
+                className={`absolute bottom-0.5 right-0.5 w-2 h-2 rounded-full ring-2 ring-white ${
+                  connectionStatus === 'online' ? 'bg-emerald-500' : 'bg-red-500'
+                }`}
+                title={connectionStatus === 'online' ? 'Conectado' : 'Sem conexão'}
+              />
             </div>
             {!isCollapsed && (
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
-                  <span className="text-[13px] font-semibold tracking-tight text-white leading-none truncate">
-                    Charlie
-                  </span>
+                  <span className="text-[13px] font-semibold tracking-tight text-white leading-none truncate">Charlie</span>
                   <ChevronDown className="w-3.5 h-3.5 text-white/40 group-hover:text-white/70 transition-colors shrink-0" />
                 </div>
-                <span className="text-[11px] text-white/45 leading-none truncate block mt-0.5">
+                <span className="text-[11px] text-white/45 leading-none truncate block mt-1">
                   {user?.name || 'Workspace'}
                 </span>
               </div>
             )}
           </button>
           <button
+            type="button"
             onClick={() => {
               hapticFeedback.light();
               onClose();
             }}
-            className="md:hidden min-h-[36px] min-w-[36px] rounded-lg text-white/50 hover:text-white flex items-center justify-center cursor-pointer"
+            className="md:hidden w-11 h-11 -mr-2 rounded-[12px] text-white/50 hover:text-white active:bg-white/[0.06] flex items-center justify-center cursor-pointer"
             aria-label="Fechar menu"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {!isCollapsed && (
+        {!isCollapsed ? (
           <>
             {/* Nova Conversa */}
             <div className="px-3 pb-3">
               <button
+                type="button"
                 onClick={() => {
                   hapticFeedback.select();
-                  setShowArchived(false);
                   setActiveNav('chats');
                   onNewThread();
-                  if (window.innerWidth < 768) onClose();
+                  closeOnMobile();
                 }}
-                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl bg-white text-black hover:bg-white/90 transition-colors cursor-pointer"
+                className="w-full min-h-[44px] md:min-h-0 flex items-center justify-between px-3 py-2.5 rounded-xl bg-white text-black hover:bg-white/90 active:scale-[0.99] transition cursor-pointer"
               >
                 <span className="flex items-center gap-2 text-[13px] font-medium">
                   <Plus className="w-4 h-4" />
                   Nova conversa
                 </span>
-                <kbd className="hidden sm:inline-flex px-1.5 py-0.5 rounded bg-black/10 text-[10px] font-mono">N</kbd>
+                <kbd className="hidden md:inline-flex px-1.5 py-0.5 rounded bg-black/10 text-[10px] font-mono">N</kbd>
               </button>
             </div>
 
-            {/* Search */}
-            <div className="px-3 pb-3 flex items-center gap-2">
-              <div className="relative flex-1">
+            {/* Busca */}
+            <div className="px-3 pb-3">
+              <div className="relative">
                 <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-white/35 pointer-events-none" />
                 <input
-                  type="text"
+                  ref={searchInputRef}
+                  type="search"
+                  inputMode="search"
+                  enterKeyHint="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Buscar"
-                  className="w-full bg-[#1A1A1E] border border-white/[0.06] rounded-full pl-9 pr-8 py-2 text-[13px] text-white placeholder:text-white/35 focus:outline-none focus:border-white/15 transition-colors"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setSearchQuery('');
+                      (e.target as HTMLInputElement).blur();
+                    }
+                  }}
+                  placeholder={showArchived ? 'Buscar nas arquivadas' : 'Buscar conversas'}
+                  aria-label="Buscar conversas"
+                  className="w-full min-h-[44px] md:min-h-0 bg-[#1A1A1E] border border-white/[0.06] rounded-full pl-9 pr-10 py-2 text-base md:text-[13px] text-white placeholder:text-white/35 focus:outline-none focus:border-white/15 transition-colors [&::-webkit-search-cancel-button]:hidden"
                 />
-                {searchQuery && (
-                  <button onClick={() => setSearchQuery('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-white/40 hover:text-white cursor-pointer">
-                    <X className="w-3 h-3" />
+                {searchQuery ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      searchInputRef.current?.focus();
+                    }}
+                    className="absolute right-1 top-1/2 -translate-y-1/2 w-9 h-9 md:w-7 md:h-7 rounded-full flex items-center justify-center text-white/40 hover:text-white cursor-pointer"
+                    aria-label="Limpar busca"
+                  >
+                    <X className="w-3.5 h-3.5" />
                   </button>
+                ) : (
+                  <kbd className="hidden md:inline-flex absolute right-3 top-1/2 -translate-y-1/2 px-1.5 py-0.5 rounded bg-white/[0.05] text-[10px] font-mono text-white/30 pointer-events-none">
+                    /
+                  </kbd>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={() => setShowArchived((v) => !v)}
-                className={`px-2.5 py-2 rounded-full border text-xs flex items-center gap-1 cursor-pointer transition-colors ${showArchived ? 'bg-white text-black border-white' : 'bg-[#1A1A1E] border-white/[0.06] text-white/60 hover:text-white'}`}
-                title={showArchived ? 'Voltar' : `Arquivadas (${archivedCount})`}
-              >
-                <Archive className="w-3.5 h-3.5" />
-                {archivedCount > 0 && <span className="text-[11px] font-mono">{archivedCount}</span>}
-              </button>
             </div>
 
-            {/* Flat navigation — strict left, thin stroke icons, section titles uppercase */}
-            <div className="px-3 pb-2">
+            {/* Navegação: filtros de lista */}
+            <nav className="px-3 pb-2" aria-label="Filtros de conversa">
               <p className="px-2 pb-2 text-[10px] font-semibold tracking-[0.14em] text-white/30 uppercase">Navegação</p>
               <div className="space-y-0.5">
                 {primaryNav.map((item) => {
@@ -292,101 +405,62 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   const isActive = activeNav === item.id;
                   return (
                     <button
+                      type="button"
                       key={item.id}
-                      onClick={() => {
-                        hapticFeedback.light();
-                        setActiveNav(item.id);
-                        if (item.id === 'chats') setShowArchived(false);
-                        if (item.id === 'pinned') { setShowArchived(false); setActiveNav('pinned'); }
-                        if (item.id === 'archived') { setShowArchived(true); }
-                      }}
-                      className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] transition-colors cursor-pointer text-left ${
-                        isActive
-                          ? 'bg-white/[0.08] text-white'
-                          : 'text-white/55 hover:text-white hover:bg-white/[0.04]'
+                      onClick={() => selectNav(item.id)}
+                      aria-pressed={isActive}
+                      className={`w-full min-h-[44px] md:min-h-0 flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] transition-colors cursor-pointer text-left ${
+                        isActive ? 'bg-white/[0.08] text-white' : 'text-white/55 hover:text-white hover:bg-white/[0.04]'
                       }`}
                     >
                       <Icon className="w-4 h-4 shrink-0 stroke-[1.7]" />
                       <span className="flex-1 truncate font-[450]">{item.label}</span>
                       {item.badge !== undefined && (
-                        <span className="min-w-[22px] h-[22px] px-1.5 rounded-full bg-[#1E1E20] border border-white/[0.06] text-[11px] font-medium text-white/70 flex items-center justify-center">
+                        <span className="min-w-[22px] h-[22px] px-1.5 rounded-full bg-[#1E1E20] border border-white/[0.06] text-[11px] font-medium text-white/70 flex items-center justify-center tabular-nums">
                           {item.badge}
                         </span>
                       )}
-                      {item.chevron && <ChevronRight className="w-3.5 h-3.5 text-white/30 shrink-0" />}
                     </button>
                   );
                 })}
               </div>
-            </div>
+            </nav>
 
             <div className="mx-3 my-2 h-px bg-white/[0.06]" />
 
-            {/* Threads grouped — preserves existing pin/search/archive behavior */}
-            <div className="flex-1 overflow-y-auto px-2 py-1 space-y-4 min-h-0">
-              {showArchived && (
-                <div className="mx-1 px-3 py-2 flex items-center justify-between rounded-xl bg-amber-500/10 border border-amber-500/15">
-                  <span className="text-[11px] font-semibold tracking-wide text-amber-300 uppercase">Arquivadas</span>
-                  <button type="button" onClick={() => setShowArchived(false)} className="text-[11px] text-white/50 hover:text-white underline cursor-pointer">
-                    Voltar
+            {/* Lista de conversas */}
+            <div className="flex-1 overflow-y-auto scroll-stable px-2 py-1 space-y-4 min-h-0 overscroll-contain">
+              {(showArchived || pinnedViewActive) && (
+                <div className="mx-1 pl-3 pr-1 py-1 flex items-center justify-between rounded-xl bg-white/[0.04] border border-white/[0.06]">
+                  <span className="text-[11px] font-semibold tracking-wide text-white/60 uppercase">
+                    {showArchived ? 'Arquivadas' : 'Fixadas'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => selectNav('chats')}
+                    className="tap px-3 min-h-[32px] rounded-lg text-[11px] text-white/60 hover:text-white hover:bg-white/[0.06] cursor-pointer"
+                  >
+                    Ver todas
                   </button>
                 </div>
               )}
 
-              {!pinnedViewActive && pinnedThreads.length > 0 && (
+              {pinnedThreads.length > 0 && (
                 <div className="space-y-1">
                   <p className="px-3 py-1 text-[10px] font-semibold tracking-[0.14em] text-white/30 uppercase flex items-center gap-1.5">
                     <Pin className="w-3 h-3" /> Fixadas
                   </p>
-                  {pinnedThreads.map((thread) => (
-                    <SidebarThreadItem
-                      key={thread.id}
-                      thread={thread}
-                      isActive={activeThreadId === thread.id}
-                      isDeleting={threadToDelete === thread.id}
-                      onSelect={() => {
-                        hapticFeedback.select();
-                        onSelectThread(thread.id);
-                        if (window.innerWidth < 768) onClose();
-                      }}
-                      onStartRename={(e) => handleStartRename(e, thread)}
-                      onTogglePin={onTogglePinThread ? (e) => { e.stopPropagation(); onTogglePinThread(thread.id); } : undefined}
-                      onToggleArchive={onToggleArchiveThread ? (e) => { e.stopPropagation(); onToggleArchiveThread(thread.id); } : undefined}
-                      onStartDelete={(e) => { e.stopPropagation(); setThreadToDelete(thread.id); }}
-                      onConfirmDelete={(e) => handleConfirmDelete(e, thread.id)}
-                      onCancelDelete={() => setThreadToDelete(null)}
-                    />
-                  ))}
+                  {pinnedThreads.map(renderThread)}
                 </div>
               )}
 
               {Object.keys(groupedThreads).length === 0 && pinnedThreads.length === 0 ? (
-                <div className="px-4 py-10 text-center text-xs text-white/25">
-                  {searchQuery ? 'Nenhuma conversa encontrada.' : showArchived ? 'Nenhuma conversa arquivada.' : pinnedViewActive ? 'Nenhuma conversa fixada.' : 'Nenhuma conversa ainda.'}
-                </div>
+                <div className="px-4 py-10 text-center text-xs text-white/30">{emptyLabel}</div>
               ) : (
                 Object.entries(groupedThreads).map(([period, list]) => (
                   <div key={period} className="space-y-1">
                     <p className="px-3 py-1 text-[10px] font-semibold tracking-[0.14em] text-white/30 uppercase">{period}</p>
-                    {list.map((thread) => (
-                      <SidebarThreadItem
-                        key={thread.id}
-                        thread={thread}
-                        isActive={activeThreadId === thread.id}
-                        isDeleting={threadToDelete === thread.id}
-                        onSelect={() => {
-                          hapticFeedback.select();
-                          onSelectThread(thread.id);
-                          if (window.innerWidth < 768) onClose();
-                        }}
-                        onStartRename={(e) => handleStartRename(e, thread)}
-                        onTogglePin={onTogglePinThread ? (e) => { e.stopPropagation(); onTogglePinThread(thread.id); } : undefined}
-                        onToggleArchive={onToggleArchiveThread ? (e) => { e.stopPropagation(); onToggleArchiveThread(thread.id); } : undefined}
-                        onStartDelete={(e) => { e.stopPropagation(); setThreadToDelete(thread.id); }}
-                        onConfirmDelete={(e) => handleConfirmDelete(e, thread.id)}
-                        onCancelDelete={() => setThreadToDelete(null)}
-                      />
-                    ))}
+                    {list.map(renderThread)}
                   </div>
                 ))
               )}
@@ -395,21 +469,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {isAdmin && onOpenAudit && (
               <div className="px-3 pb-2">
                 <button
-                  onClick={() => { onOpenAudit(); onClose(); }}
-                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.07] border border-white/[0.06] text-[13px] text-white/70 hover:text-white transition-colors cursor-pointer"
+                  type="button"
+                  onClick={() => {
+                    onOpenAudit();
+                    onClose();
+                  }}
+                  className="w-full min-h-[44px] md:min-h-0 flex items-center justify-between px-3 py-2.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.07] border border-white/[0.06] text-[13px] text-white/70 hover:text-white transition-colors cursor-pointer"
                 >
-                  <span className="flex items-center gap-2"><Shield className="w-4 h-4 text-emerald-400" /> Auditoria</span>
+                  <span className="flex items-center gap-2">
+                    <Shield className="w-4 h-4 text-emerald-400" /> Auditoria
+                  </span>
                   <span className="text-[10px] font-mono bg-white text-black px-1.5 py-0.5 rounded-full">USD</span>
                 </button>
               </div>
             )}
 
-            {/* Footer — two nav items at bottom, same thin-stroke pattern */}
-            <div className="px-3 py-3 border-t border-white/[0.06] space-y-1 shrink-0">
+            {/* Rodapé */}
+            <div className="px-3 pt-3 pb-[max(12px,env(safe-area-inset-bottom,0px))] border-t border-white/[0.06] space-y-1 shrink-0">
               <button
                 type="button"
                 onClick={() => onOpenProfile?.()}
-                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] text-white/55 hover:text-white hover:bg-white/[0.04] transition-colors text-left cursor-pointer"
+                className="w-full min-h-[44px] md:min-h-0 flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] text-white/55 hover:text-white hover:bg-white/[0.04] transition-colors text-left cursor-pointer"
               >
                 <Settings className="w-4 h-4 stroke-[1.7]" />
                 <span className="flex-1 truncate">Configurações</span>
@@ -417,42 +497,91 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </button>
               <div className="flex items-center gap-2 px-1 pt-1">
                 <div className="w-7 h-7 rounded-full bg-white flex items-center justify-center shrink-0 overflow-hidden">
-                  {user?.avatar_url ? <img src={user.avatar_url} alt={user.name} className="w-full h-full object-cover" /> : user?.name ? <span className="text-[11px] font-bold text-black">{user.name.slice(0, 2).toUpperCase()}</span> : <UserIcon className="w-3.5 h-3.5 text-black" />}
+                  {user?.avatar_url ? (
+                    <img src={user.avatar_url} alt="" width="28" height="28" className="w-full h-full object-cover" />
+                  ) : user?.name ? (
+                    <span className="text-[11px] font-bold text-black">{user.name.slice(0, 2).toUpperCase()}</span>
+                  ) : (
+                    <UserIcon className="w-3.5 h-3.5 text-black" />
+                  )}
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="text-[12px] font-medium text-white truncate leading-none">{user?.name || 'Usuário'}</p>
-                  <p className="text-[11px] text-white/40 truncate">{user?.email || ''}</p>
+                  <p className="text-[11px] text-white/40 truncate mt-1">{user?.email || ''}</p>
                 </div>
-                <button onClick={onLogout} className="p-2 rounded-lg text-white/40 hover:text-white hover:bg-white/[0.06] cursor-pointer" title="Sair" aria-label="Sair">
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  className="tap w-9 h-9 rounded-lg flex items-center justify-center text-white/40 hover:text-white hover:bg-white/[0.06] cursor-pointer"
+                  title="Sair"
+                  aria-label="Sair"
+                >
                   <LogOut className="w-4 h-4" />
                 </button>
               </div>
             </div>
           </>
-        )}
-
-        {/* Collapsed rail — icon-only */}
-        {isCollapsed && (
-          <div className="flex flex-col items-center gap-2 p-2 pt-2 flex-1">
-            <button onClick={onNewThread} className="w-10 h-10 rounded-xl bg-white text-black flex items-center justify-center hover:bg-white/90 cursor-pointer" title="Nova conversa">
+        ) : (
+          /* Trilho recolhido (desktop): ícones expandem a barra no filtro escolhido */
+          <div className="flex flex-col items-center gap-2 p-2 pt-1 flex-1">
+            <button
+              type="button"
+              onClick={onNewThread}
+              className="w-10 h-10 rounded-xl bg-white text-black flex items-center justify-center hover:bg-white/90 cursor-pointer"
+              title="Nova conversa (N)"
+              aria-label="Nova conversa"
+            >
               <Plus className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent(FOCUS_THREAD_SEARCH_EVENT))}
+              className="w-10 h-10 rounded-xl text-white/45 hover:text-white hover:bg-white/[0.04] flex items-center justify-center cursor-pointer"
+              title="Buscar conversas (/)"
+              aria-label="Buscar conversas"
+            >
+              <Search className="w-4 h-4" />
             </button>
             <div className="w-8 h-px bg-white/[0.06] my-1" />
             {primaryNav.map((item) => {
               const Icon = item.icon;
               return (
                 <button
+                  type="button"
                   key={item.id}
-                  onClick={() => setActiveNav(item.id)}
-                  className={`w-10 h-10 rounded-xl flex items-center justify-center cursor-pointer ${activeNav === item.id ? 'bg-white/[0.08] text-white' : 'text-white/45 hover:text-white hover:bg-white/[0.04]'}`}
+                  onClick={() => selectNav(item.id)}
+                  className={`relative w-10 h-10 rounded-xl flex items-center justify-center cursor-pointer ${
+                    activeNav === item.id ? 'bg-white/[0.08] text-white' : 'text-white/45 hover:text-white hover:bg-white/[0.04]'
+                  }`}
                   title={item.label}
+                  aria-label={item.label}
                 >
                   <Icon className="w-4 h-4" />
+                  {item.badge !== undefined && (
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-white text-black text-[9px] font-bold flex items-center justify-center tabular-nums">
+                      {item.badge > 99 ? '99+' : item.badge}
+                    </span>
+                  )}
                 </button>
               );
             })}
             <div className="flex-1" />
-            <button onClick={onLogout} className="w-10 h-10 rounded-xl text-white/40 hover:text-white hover:bg-white/[0.06] flex items-center justify-center cursor-pointer" title="Sair">
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              className="w-10 h-10 rounded-xl text-white/40 hover:text-white hover:bg-white/[0.06] flex items-center justify-center cursor-pointer"
+              title="Expandir barra lateral"
+              aria-label="Expandir barra lateral"
+            >
+              <PanelLeft className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onLogout}
+              className="w-10 h-10 mb-1 rounded-xl text-white/40 hover:text-white hover:bg-white/[0.06] flex items-center justify-center cursor-pointer"
+              title="Sair"
+              aria-label="Sair"
+            >
               <LogOut className="w-4 h-4" />
             </button>
           </div>
@@ -475,94 +604,268 @@ export const Sidebar: React.FC<SidebarProps> = ({
   );
 };
 
+// ======================================================================
+// Linha de conversa: toque seleciona; arrastar para a esquerda (ou toque
+// longo) revela a bandeja de ações com alvos de 44px. No desktop, as ações
+// aparecem no hover ou quando a linha recebe foco pelo teclado.
+// ======================================================================
+
+const ACTION_SIZE = 44;
+
 interface SidebarThreadItemProps {
   thread: Thread;
   isActive: boolean;
-  isDeleting: boolean;
+  isActionsOpen: boolean;
+  onActionsOpenChange: (open: boolean) => void;
   onSelect: () => void;
-  onStartRename: (e: React.MouseEvent) => void;
-  onTogglePin?: (e: React.MouseEvent) => void;
-  onToggleArchive?: (e: React.MouseEvent) => void;
-  onStartDelete: (e: React.MouseEvent) => void;
-  onConfirmDelete: (e: React.MouseEvent) => void;
-  onCancelDelete: () => void;
+  onRename: () => void;
+  onTogglePin?: () => void;
+  onToggleArchive?: () => void;
+  onDelete: () => void;
 }
 
 const SidebarThreadItem: React.FC<SidebarThreadItemProps> = ({
-  thread, isActive, isDeleting, onSelect, onStartRename, onTogglePin, onToggleArchive, onStartDelete, onConfirmDelete, onCancelDelete,
+  thread,
+  isActive,
+  isActionsOpen,
+  onActionsOpenChange,
+  onSelect,
+  onRename,
+  onTogglePin,
+  onToggleArchive,
+  onDelete,
 }) => {
-  const [swipeOffset, setSwipeOffset] = useState(0);
-  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const actionCount = 2 + (onTogglePin ? 1 : 0) + (onToggleArchive ? 1 : 0);
+  const trayWidth = actionCount * ACTION_SIZE + 8;
+
+  const [dragX, setDragX] = useState<number | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number; base: number } | null>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isSwiping = useRef(false);
+  const axisRef = useRef<'x' | 'y' | null>(null);
+  const suppressClickRef = useRef(false);
+
+  const offset = dragX !== null ? dragX : isActionsOpen ? -trayWidth : 0;
+
+  const clearLongPress = () => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
 
   const handleTouchStart = (e: React.TouchEvent) => {
-    if (isDeleting) return;
     const touch = e.touches[0];
-    touchStartRef.current = { x: touch.clientX, y: touch.clientY };
-    isSwiping.current = false;
-    longPressTimerRef.current = setTimeout(() => { hapticFeedback.select(); setSwipeOffset(-120); }, 450);
+    touchStartRef.current = { x: touch.clientX, y: touch.clientY, base: isActionsOpen ? -trayWidth : 0 };
+    axisRef.current = null;
+    longPressTimerRef.current = setTimeout(() => {
+      hapticFeedback.select();
+      suppressClickRef.current = true;
+      onActionsOpenChange(true);
+    }, 450);
   };
+
   const handleTouchMove = (e: React.TouchEvent) => {
-    if (!touchStartRef.current || isDeleting) return;
+    const start = touchStartRef.current;
+    if (!start) return;
     const touch = e.touches[0];
-    const diffX = touch.clientX - touchStartRef.current.x;
-    const diffY = touch.clientY - touchStartRef.current.y;
-    if (Math.abs(diffX) > 10 || Math.abs(diffY) > 10) {
-      if (longPressTimerRef.current) { clearTimeout(longPressTimerRef.current); longPressTimerRef.current = null; }
+    const diffX = touch.clientX - start.x;
+    const diffY = touch.clientY - start.y;
+    if (Math.abs(diffX) > 8 || Math.abs(diffY) > 8) clearLongPress();
+    if (!axisRef.current && (Math.abs(diffX) > 8 || Math.abs(diffY) > 8)) {
+      axisRef.current = Math.abs(diffX) > Math.abs(diffY) ? 'x' : 'y';
     }
-    if (Math.abs(diffX) > Math.abs(diffY)) {
-      isSwiping.current = true;
-      if (diffX < 0) setSwipeOffset(Math.max(-124, diffX));
-      else if (swipeOffset < 0) setSwipeOffset(Math.min(0, -124 + diffX));
+    if (axisRef.current === 'x') {
+      // Impede que o gesto do drawer (pai) também feche a barra lateral.
+      e.stopPropagation();
+      setDragX(Math.max(-trayWidth - 16, Math.min(0, start.base + diffX)));
     }
   };
-  const handleTouchEnd = () => {
-    if (longPressTimerRef.current) { clearTimeout(longPressTimerRef.current); longPressTimerRef.current = null; }
-    if (isSwiping.current) {
-      if (swipeOffset < -38) { setSwipeOffset(-120); hapticFeedback.light(); }
-      else setSwipeOffset(0);
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    clearLongPress();
+    if (axisRef.current === 'x') {
+      e.stopPropagation();
+      suppressClickRef.current = true;
+      const finalX = dragX ?? 0;
+      const open = finalX < -trayWidth / 3;
+      if (open !== isActionsOpen) hapticFeedback.light();
+      onActionsOpenChange(open);
     }
+    setDragX(null);
     touchStartRef.current = null;
-    isSwiping.current = false;
+    axisRef.current = null;
   };
-  const handleClick = (e: React.MouseEvent) => {
-    if (swipeOffset !== 0) { e.stopPropagation(); setSwipeOffset(0); return; }
-    if (!isDeleting) onSelect();
+
+  const handleClick = () => {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
+    if (isActionsOpen) {
+      onActionsOpenChange(false);
+      return;
+    }
+    onSelect();
   };
+
+  const trayButton =
+    'w-11 h-11 rounded-[12px] flex items-center justify-center transition-colors cursor-pointer active:scale-95';
 
   return (
     <div className="relative overflow-hidden rounded-xl">
+      {/* Bandeja de ações por trás da linha (revelada pelo swipe/toque longo) */}
       <div
+        className="absolute inset-y-0 right-0 flex items-center justify-end gap-0 pr-1 md:hidden"
+        style={{ width: trayWidth }}
+        aria-hidden={!isActionsOpen}
+      >
+        {onTogglePin && (
+          <button
+            type="button"
+            tabIndex={isActionsOpen ? 0 : -1}
+            onClick={onTogglePin}
+            className={`${trayButton} text-white/80 bg-white/[0.06]`}
+            aria-label={thread.isPinned ? 'Desafixar conversa' : 'Fixar conversa'}
+          >
+            {thread.isPinned ? <PinOff className="w-4 h-4" /> : <Pin className="w-4 h-4" />}
+          </button>
+        )}
+        {onToggleArchive && (
+          <button
+            type="button"
+            tabIndex={isActionsOpen ? 0 : -1}
+            onClick={onToggleArchive}
+            className={`${trayButton} text-white/80 bg-white/[0.06] ml-0`}
+            aria-label={thread.isArchived ? 'Desarquivar conversa' : 'Arquivar conversa'}
+          >
+            {thread.isArchived ? <ArchiveRestore className="w-4 h-4" /> : <Archive className="w-4 h-4" />}
+          </button>
+        )}
+        <button
+          type="button"
+          tabIndex={isActionsOpen ? 0 : -1}
+          onClick={onRename}
+          className={`${trayButton} text-white/80 bg-white/[0.06]`}
+          aria-label="Renomear conversa"
+        >
+          <Pencil className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          tabIndex={isActionsOpen ? 0 : -1}
+          onClick={onDelete}
+          className={`${trayButton} text-red-300 bg-red-500/15`}
+          aria-label="Excluir conversa"
+        >
+          <Trash2 className="w-4 h-4" />
+        </button>
+      </div>
+
+      <div
+        role="button"
+        tabIndex={0}
+        aria-current={isActive ? 'true' : undefined}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchEnd}
         onClick={handleClick}
-        style={{ transform: `translateX(${swipeOffset}px)`, transition: isSwiping.current ? 'none' : 'transform 0.18s ease-out' }}
-        className={`group relative flex items-center justify-between px-3 py-2.5 rounded-xl text-[13px] cursor-pointer select-none border ${
-          isActive ? 'bg-white/[0.08] text-white border-white/[0.08]' : 'bg-transparent text-white/55 hover:text-white hover:bg-white/[0.04] border-transparent'
+        onContextMenu={(e) => {
+          // Toque longo no Android dispara contextmenu: usamos para abrir as ações.
+          if (window.matchMedia('(pointer: coarse)').matches) {
+            e.preventDefault();
+            onActionsOpenChange(true);
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onSelect();
+          } else if (e.key === 'F2') {
+            e.preventDefault();
+            onRename();
+          } else if (e.key === 'Delete') {
+            e.preventDefault();
+            onDelete();
+          }
+        }}
+        style={{
+          transform: `translateX(${offset}px)`,
+          transition: dragX !== null ? 'none' : 'transform 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
+        }}
+        className={`group relative flex items-center justify-between min-h-[44px] md:min-h-0 px-3 py-2.5 rounded-xl text-[13px] cursor-pointer select-none border touch-pan-y ${
+          isActive
+            ? 'bg-[#232326] text-white border-white/[0.08]'
+            : 'bg-[#121214] text-white/55 hover:text-white hover:bg-[#18181B] border-transparent'
         }`}
       >
         <div className="flex items-center gap-2.5 min-w-0 flex-1 mr-1">
-          {thread.isPinned ? <Pin className="w-3.5 h-3.5 shrink-0 text-white/70" /> : <MessageSquare className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white/70' : 'text-white/30'}`} />}
-          {isDeleting ? (
-            <div className="flex items-center gap-2 text-red-300 text-xs" onClick={(e) => e.stopPropagation()}>
-              <span>Excluir?</span>
-              <button onClick={onConfirmDelete} className="px-2.5 py-1 rounded-full bg-white text-black font-medium cursor-pointer">Sim</button>
-              <button onClick={(e) => { e.stopPropagation(); onCancelDelete(); }} className="px-2.5 py-1 rounded-full bg-white/10 text-white cursor-pointer">Não</button>
-            </div>
+          {thread.isPinned ? (
+            <Pin className="w-3.5 h-3.5 shrink-0 text-white/70" />
           ) : (
-            <span className="truncate font-[450]">{thread.name || 'Nova Conversa'}</span>
+            <MessageSquare className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white/70' : 'text-white/30'}`} />
           )}
+          <span className="truncate font-[450]" title={thread.name || 'Nova Conversa'}>
+            {thread.name || 'Nova Conversa'}
+          </span>
         </div>
-        {!isDeleting && (
-          <div className="hidden sm:flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
-            {onTogglePin && <button type="button" onClick={onTogglePin} className={`p-1.5 rounded-lg hover:bg-white/[0.06] cursor-pointer ${thread.isPinned ? 'text-white' : 'text-white/40 hover:text-white'}`} title={thread.isPinned ? 'Desafixar' : 'Fixar'}><Pin className="w-3 h-3" /></button>}
-            {onToggleArchive && <button type="button" onClick={onToggleArchive} className={`p-1.5 rounded-lg hover:bg-white/[0.06] cursor-pointer ${thread.isArchived ? 'text-amber-300' : 'text-white/40 hover:text-white'}`} title={thread.isArchived ? 'Desarquivar' : 'Arquivar'}><Archive className="w-3 h-3" /></button>}
-            <button type="button" onClick={onStartRename} className="p-1.5 rounded-lg text-white/40 hover:text-white hover:bg-white/[0.06] cursor-pointer" title="Renomear"><Pencil className="w-3 h-3" /></button>
-            <button type="button" onClick={onStartDelete} className="p-1.5 rounded-lg text-white/40 hover:text-red-300 hover:bg-red-500/10 cursor-pointer" title="Excluir"><Trash2 className="w-3 h-3" /></button>
-          </div>
-        )}
+
+        {/* Ações no desktop (hover / foco de teclado) */}
+        <div className="hidden md:flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-within:opacity-100 transition-opacity">
+          {onTogglePin && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onTogglePin();
+              }}
+              className={`p-1.5 rounded-lg hover:bg-white/[0.06] cursor-pointer ${thread.isPinned ? 'text-white' : 'text-white/40 hover:text-white'}`}
+              title={thread.isPinned ? 'Desafixar' : 'Fixar'}
+              aria-label={thread.isPinned ? 'Desafixar conversa' : 'Fixar conversa'}
+            >
+              <Pin className="w-3 h-3" />
+            </button>
+          )}
+          {onToggleArchive && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleArchive();
+              }}
+              className={`p-1.5 rounded-lg hover:bg-white/[0.06] cursor-pointer ${thread.isArchived ? 'text-amber-300' : 'text-white/40 hover:text-white'}`}
+              title={thread.isArchived ? 'Desarquivar' : 'Arquivar'}
+              aria-label={thread.isArchived ? 'Desarquivar conversa' : 'Arquivar conversa'}
+            >
+              <Archive className="w-3 h-3" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onRename();
+            }}
+            className="p-1.5 rounded-lg text-white/40 hover:text-white hover:bg-white/[0.06] cursor-pointer"
+            title="Renomear (F2)"
+            aria-label="Renomear conversa"
+          >
+            <Pencil className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDelete();
+            }}
+            className="p-1.5 rounded-lg text-white/40 hover:text-red-300 hover:bg-red-500/10 cursor-pointer"
+            title="Excluir (Del) — pode ser desfeito"
+            aria-label="Excluir conversa"
+          >
+            <Trash2 className="w-3 h-3" />
+          </button>
+        </div>
       </div>
     </div>
   );
