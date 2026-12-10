@@ -62,6 +62,8 @@ class ChatRequest(BaseModel):
     history: Optional[list[dict]] = None
     images: Optional[list[dict]] = None
     attachments: Optional[list[dict]] = None
+    # Host do Desktop que enviou a mensagem: ferramentas do PC rodam nele, não em outro PC da conta.
+    host_id: Optional[str] = None
 
 
 class CancelChatRequest(BaseModel):
@@ -587,6 +589,8 @@ async def chat_stream_sse(
                 "images": req.images,
                 "request_id": req_id,
             }
+            if req.host_id:
+                stream_kwargs["origin_host_id"] = req.host_id
             try:
                 sig = inspect.signature(pipeline.run_pipeline_stream)
                 if "cancel_event" in sig.parameters or any(
@@ -852,6 +856,7 @@ async def chat_ws(websocket: WebSocket):
                         history=thread_history,
                         images=data.get("images"),
                         tool_results=data.get("tool_results"),
+                        **({"origin_host_id": data["host_id"]} if data.get("host_id") else {}),
                     ):
                         if ev.type == "token":
                             final_reply += ev.data.get("token", "")
