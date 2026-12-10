@@ -41,6 +41,29 @@ def get_normalized_db_url() -> str:
     return db_url
 
 
+class DatabaseNotConfigured(RuntimeError):
+    """DATABASE_URL ausente: não há banco para conectar."""
+
+
+# Sem isto o libpq espera o TCP desistir, que em algumas máquinas leva dezenas de segundos.
+SYNC_CONNECT_TIMEOUT_SECONDS = 10
+
+
+def open_sync_connection(db_url: str):
+    """Conexão psycopg síncrona, falhando na hora quando não há banco configurado.
+
+    `psycopg.connect("")` não falha: o libpq cai nos padrões e tenta localhost:5432.
+    Numa máquina sem Postgres isso trava até o timeout do TCP; numa máquina com um
+    Postgres local, conecta no banco errado. As duas coisas mudam o comportamento
+    conforme a máquina, então URL vazia vira erro imediato.
+    """
+    if not db_url:
+        raise DatabaseNotConfigured("DATABASE_URL não configurada")
+    import psycopg
+
+    return psycopg.connect(db_url, autocommit=True, connect_timeout=SYNC_CONNECT_TIMEOUT_SECONDS)
+
+
 async def init_db_pool() -> Optional[asyncpg.Pool]:
     global _pool, _pool_loop, _schema_initialized, _last_db_error
     if os.getenv("PYTEST_CURRENT_TEST") and os.getenv("CHARLIE_TEST_LIVE_DB") != "1":

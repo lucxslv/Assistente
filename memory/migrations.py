@@ -5,12 +5,11 @@ import logging
 import os
 import sqlite3
 import asyncpg
-from dotenv import load_dotenv
+import config as _config  # noqa: F401  (carrega o .env da raiz do projeto)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("charlie.memory.migration")
 
-load_dotenv()
 
 
 MIGRATION_SQL = """
