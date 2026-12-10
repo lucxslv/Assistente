@@ -156,3 +156,65 @@ def test_resolve_route_uses_the_shared_store():
     assert "await permission_gate.resolve_permission_anywhere(" in route
     ddl = (Path(__file__).resolve().parents[1] / "api/db.py").read_text(encoding="utf-8")
     assert "CREATE TABLE IF NOT EXISTS public.permission_requests" in ddl
+
+
+def _pg_store_with(fetchrow_result):
+    conn = AsyncMock()
+    conn.fetchrow = AsyncMock(return_value=fetchrow_result)
+
+    class Scope:
+        async def __aenter__(self):
+            return conn
+
+        async def __aexit__(self, *a):
+            return None
+
+    pool = MagicMock()
+    pool.acquire = MagicMock(side_effect=lambda: Scope())
+    return PostgresPermissionStore(pool_factory=lambda: pool), conn
+
+
+@pytest.mark.asyncio
+async def test_insert_only_counts_when_it_created_the_row():
+    """ID repetido: ON CONFLICT DO NOTHING não cria linha, e o pedido não pode compartilhar."""
+    from brain.agent.governance import PermissionRequest, RiskLevel
+
+    req = PermissionRequest(
+        id="perm_dup", task_id="t", tool="execute_command", arguments={}, risk_level=RiskLevel.HIGH,
+        description="d", user_id="u1",
+    )
+    store, conn = _pg_store_with({"id": "perm_dup"})
+    assert await store.insert(req, 10) is True
+    assert "RETURNING id" in conn.fetchrow.await_args.args[0]
+
+    store, _ = _pg_store_with(None)  # conflito: nenhuma linha criada
+    assert await store.insert(req, 10) is False
+
+
+@pytest.mark.asyncio
+async def test_colliding_id_never_inherits_an_old_approval():
+    """Uma linha antiga já aprovada com o mesmo id não pode liberar o pedido novo."""
+
+    class CollidingStore(SharedStore):
+        async def insert(self, req, timeout_seconds):
+            return False  # o id já existia (como o PostgresPermissionStore devolve agora)
+
+        async def fetch_resolution(self, permission_id):
+            return True, "aprovação de um pedido antigo"
+
+    gate = PermissionGate(store=CollidingStore())
+    approved, reason = await _ask(gate, timeout=0.2)
+    assert approved is False and "timeout" in reason
+
+
+def test_permission_ids_have_128_random_bits():
+    from brain.agent.governance import new_permission_id
+
+    ids = {new_permission_id() for _ in range(2000)}
+    assert len(ids) == 2000
+    assert all(len(i) == len("perm_") + 32 for i in ids)
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    for path in ("core/pipeline.py", "brain/agent/runtime.py", "brain/agent/governance.py"):
+        assert 'f"perm_{uuid.uuid4().hex[:8]}"' not in (root / path).read_text(encoding="utf-8"), path

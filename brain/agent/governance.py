@@ -52,6 +52,12 @@ class PermissionRequest:
         }
 
 
+def new_permission_id() -> str:
+    """Id de aprovação com 128 bits aleatórios: um id repetido faria um pedido novo
+    herdar a decisão de um pedido antigo no banco."""
+    return f"perm_{uuid.uuid4().hex}"
+
+
 # Intervalo com que a instância que espera a aprovação consulta o banco.
 PERMISSION_POLL_SECONDS = 0.5
 
@@ -106,17 +112,23 @@ class PostgresPermissionStore(PermissionStore):
 
         try:
             async with pool.acquire() as conn:
-                await conn.execute(
+                created = await conn.fetchrow(
                     """
                     INSERT INTO public.permission_requests
                         (id, user_id, tool, arguments, risk_level, description, status, expires_at)
                     VALUES ($1, $2, $3, $4::jsonb, $5, $6, 'pending',
                             NOW() + make_interval(secs => $7))
                     ON CONFLICT (id) DO NOTHING
+                    RETURNING id
                     """,
                     req.id, req.user_id, req.tool, json.dumps(req.arguments, default=str),
                     req.risk_level.value, req.description, float(timeout_seconds),
                 )
+            if created is None:
+                # O id já existia: a linha é de outro pedido (talvez já aprovado). Não
+                # compartilhar, senão este pedido herdaria aquela decisão.
+                logger.error("PermissionStore: id %s já existe no banco; aprovação só nesta instância.", req.id)
+                return False
             return True
         except Exception as exc:
             logger.warning("PermissionStore: não gravou %s (%s); aprovação só nesta instância.", req.id, exc)
@@ -277,7 +289,7 @@ class PermissionGate:
             logger.info(f"PermissionGate: Auto-aprovado ({tool}) via CHARLIE_AUTO_APPROVE.")
             return True, "Auto-aprovado para ambiente de teste / automação."
 
-        perm_id = permission_id or f"perm_{uuid.uuid4().hex[:8]}"
+        perm_id = permission_id or new_permission_id()
 
         req = PermissionRequest(
             id=perm_id,

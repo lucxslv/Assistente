@@ -735,10 +735,10 @@ class AssistantPipeline:
                 # Ferramentas de risco alto/crítico (shell, processos, energia, MCP)
                 # exigem aprovação explícita do dono da conta também no chat —
                 # o modelo pode ter sido induzido por conteúdo externo (web, arquivos).
-                from brain.agent.governance import permission_gate
+                from brain.agent.governance import new_permission_id, permission_gate
                 risk = permission_gate.assess_risk(call.name, call.arguments or {})
                 if permission_gate.needs_approval(risk):
-                    perm_id = f"perm_{uuid.uuid4().hex[:8]}"
+                    perm_id = new_permission_id()
                     perm_description = f"O Charlie quer executar '{friendly_label}' (risco {risk.value.upper()})."
                     yield StreamEvent(
                         type="permission_request",
