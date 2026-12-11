@@ -168,7 +168,14 @@ def _verify_password_hash(password: str, encoded: str) -> bool:
         return False
 
 
-def _issue_local_session_token(user_info: dict, ttl_seconds: int = 86400 * 7) -> str:
+# Sessão do Charlie: 30 dias, renovados enquanto o usuário usa o app. Substitui o
+# JWT do Supabase (1 h, sem renovação), que derrubava o login a cada hora.
+SESSION_TTL_SECONDS = 86400 * 30
+# Renova no máximo uma vez por dia por sessão (evita um UPDATE a cada requisição).
+SESSION_RENEW_AFTER_SECONDS = 86400
+
+
+def _issue_local_session_token(user_info: dict, ttl_seconds: int = SESSION_TTL_SECONDS) -> str:
     tok = f"charlie_sess_{secrets.token_urlsafe(32)}"
     now = time.time()
     while len(_local_issued_sessions) >= 500:
@@ -178,7 +185,7 @@ def _issue_local_session_token(user_info: dict, ttl_seconds: int = 86400 * 7) ->
     return tok
 
 
-async def _issue_session(user_info: dict, ttl_seconds: int = 86400 * 7) -> str:
+async def _issue_session(user_info: dict, ttl_seconds: int = SESSION_TTL_SECONDS) -> str:
     """Emite sessão local e a persiste no banco: em serverless cada requisição pode
     cair numa instância diferente, então a memória sozinha "desloga" o usuário."""
     tok = _issue_local_session_token(user_info, ttl_seconds)
@@ -216,6 +223,19 @@ async def _load_local_session(clean_token: str) -> Optional[dict]:
                     """,
                     _hash_token(clean_token),
                 )
+                if row:
+                    # Expiração deslizante: quem usa o app não precisa logar de novo.
+                    await conn.execute(
+                        """
+                        UPDATE public.auth_sessions
+                        SET expires_at = NOW() + make_interval(secs => $2)
+                        WHERE token_hash = $1
+                          AND expires_at < NOW() + make_interval(secs => $3);
+                        """,
+                        _hash_token(clean_token),
+                        float(SESSION_TTL_SECONDS),
+                        float(SESSION_TTL_SECONDS - SESSION_RENEW_AFTER_SECONDS),
+                    )
             if not row:
                 _local_issued_sessions.pop(clean_token, None)
                 return None
@@ -228,9 +248,11 @@ async def _load_local_session(clean_token: str) -> Optional[dict]:
     if not entry:
         return None
     exp, session_user = entry
-    if time.time() >= exp:
+    now = time.time()
+    if now >= exp:
         _local_issued_sessions.pop(clean_token, None)
         return None
+    _local_issued_sessions[clean_token] = (max(exp, now + SESSION_TTL_SECONDS), session_user)
     _local_issued_sessions.move_to_end(clean_token)
     return dict(session_user)
 
@@ -331,6 +353,34 @@ class AuthResponse(BaseModel):
     token: str
 
 
+async def _profile_role(user_id: str) -> Optional[str]:
+    pool = await get_or_init_db_pool()
+    if not pool:
+        return None
+    try:
+        async with pool.acquire() as conn:
+            return await conn.fetchval("SELECT role FROM public.user_profiles WHERE user_id = $1", user_id)
+    except Exception:
+        return None
+
+
+async def _refresh_session_user(session_user: dict) -> dict:
+    """Atualiza a foto do usuário guardada na sessão: perfil, suspensão e admin.
+
+    Admin = e-mail em ADMIN_EMAIL ou papel 'admin' no perfil (o login grava o papel
+    lá). Sem perfil no banco, vale a foto do login.
+    """
+    from api.routes.admin import is_admin_email
+
+    user = await _enrich_user_with_profile(dict(session_user))
+    role = await _profile_role(str(user.get("id") or ""))
+    if role is not None:
+        is_adm = is_admin_email(user.get("email") or "") or role == "admin"
+        user["is_admin"] = is_adm
+        user["role"] = "admin" if is_adm else ("mobile_client" if user.get("role") == "mobile_client" else "user")
+    return user
+
+
 async def _enrich_user_with_profile(user_info: dict) -> dict:
     """Mescla os campos de perfil (user_profiles / memória) no dicionário do usuário."""
     if not user_info or not user_info.get("id"):
@@ -416,6 +466,9 @@ async def verify_supabase_token(token: str) -> Optional[dict]:
     if clean_token.startswith("charlie_sess_") or clean_token in _local_issued_sessions:
         session_user = await _load_local_session(clean_token)
         if session_user:
+            # A sessão dura semanas: suspensão, perfil e admin vêm do estado atual,
+            # não da foto tirada no login.
+            session_user = await _refresh_session_user(session_user)
             _token_cache.set(clean_token, session_user)
             return dict(session_user)
         return None
@@ -768,7 +821,7 @@ async def register(data: RegisterRequest, request: Request, response: Response):
             httponly=True,
             secure=True,
             samesite="lax",
-            max_age=60 * 60 * 24 * 7,
+            max_age=SESSION_TTL_SECONDS,
             path="/",
         )
         return AuthResponse(user=UserResponse(**user_obj), token=token)
@@ -892,7 +945,8 @@ async def register(data: RegisterRequest, request: Request, response: Response):
         "last_name": prof.get("last_name"),
     }
 
-    _token_cache.set(token, user_obj)
+    # Com a posse do e-mail confirmada pelo Supabase, o cliente recebe a sessão do Charlie.
+    token = await _issue_session(user_obj)
 
     response.set_cookie(
         key="charlie_session",
@@ -900,7 +954,7 @@ async def register(data: RegisterRequest, request: Request, response: Response):
         httponly=True,
         secure=True,
         samesite="lax",
-        max_age=60 * 60 * 24 * 7,
+        max_age=SESSION_TTL_SECONDS,
         path="/",
     )
 
@@ -992,7 +1046,7 @@ async def login(data: LoginRequest, request: Request, response: Response):
                 httponly=True,
                 secure=True,
                 samesite="lax",
-                max_age=60 * 60 * 24 * 7,
+                max_age=SESSION_TTL_SECONDS,
                 path="/",
             )
             return AuthResponse(user=UserResponse(**user_obj), token=session_token)
@@ -1021,7 +1075,7 @@ async def login(data: LoginRequest, request: Request, response: Response):
                 httponly=True,
                 secure=True,
                 samesite="lax",
-                max_age=60 * 60 * 24 * 7,
+                max_age=SESSION_TTL_SECONDS,
                 path="/",
             )
             return AuthResponse(
@@ -1052,7 +1106,13 @@ async def login(data: LoginRequest, request: Request, response: Response):
 
     try:
         async with _fetch_json(req, timeout=10) as res_data:
-            token = res_data["access_token"]
+            # O access_token do Supabase só prova a senha; quem fica com o cliente é a
+            # sessão do Charlie (30 dias, renovável), emitida abaixo.
+            if not res_data.get("access_token"):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="E-mail ou senha incorretos. Verifique suas credenciais.",
+                )
             user_obj = res_data.get("user", {})
             user_id = str(user_obj.get("id"))
             name = (
@@ -1097,18 +1157,17 @@ async def login(data: LoginRequest, request: Request, response: Response):
                     detail=f"Sua conta está suspensa: {user_dict.get('suspended_reason') or 'Contate o suporte.'}",
                 )
 
-            _token_cache.set(token, user_dict)
+            token = await _issue_session(user_dict)
 
-            if token:
-                response.set_cookie(
-                    key="charlie_session",
-                    value=token,
-                    httponly=True,
-                    secure=True,
-                    samesite="lax",
-                    max_age=60 * 60 * 24 * 7,
-                    path="/",
-                )
+            response.set_cookie(
+                key="charlie_session",
+                value=token,
+                httponly=True,
+                secure=True,
+                samesite="lax",
+                max_age=SESSION_TTL_SECONDS,
+                path="/",
+            )
 
             return AuthResponse(
                 user=UserResponse(**user_dict),

@@ -255,6 +255,10 @@ def _warnings(report: dict[str, Any]) -> list[dict[str, str]]:
             "O runtime está em modo nuvem nesta máquina: ferramentas do PC (arquivos, comandos) não rodam aqui.")
     if not runtime["dotenv_present"] and not runtime["cloud_markers"]:
         add("warning", "dotenv_missing", "Não há .env na raiz do projeto: valem só as variáveis do sistema e os padrões.")
+    if not runtime["cloud_markers"] and not os.getenv("DATABASE_URL", getattr(config, "database_url", "")):
+        add("warning", "database_missing",
+            "Sem DATABASE_URL: as sessões de login ficam no banco, então um login feito pela nuvem "
+            "não vale neste motor local e o app pede login de novo ao alternar entre os dois.")
 
     loc = report["locale"]
     if loc.get("oem_codepage") and loc["oem_codepage"] != 65001:
