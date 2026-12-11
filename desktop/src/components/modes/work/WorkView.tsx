@@ -28,7 +28,7 @@ const WorkEmptyState: React.FC<{ composer: React.ReactNode; disabled: boolean }>
       <p className="text-[14.5px] text-[var(--text-secondary)] mb-8 max-w-[560px] animate-rise" style={{ animationDelay: "120ms" }}>
         Descreva o objetivo. O Charlie planeja, usa as ferramentas do seu PC e mostra cada passo. Ações de risco esperam a sua aprovação.
       </p>
-      <div className="animate-rise" style={{ animationDelay: "180ms" }}>
+      <div className="relative z-20 animate-rise" style={{ animationDelay: "180ms" }}>
         {composer}
       </div>
       <div className="grid grid-cols-2 gap-2.5 mt-5">
@@ -70,7 +70,9 @@ const ContextPanel: React.FC = () => {
   const pending = useAgent((a) => (a.session && a.session.id === session?.id ? a.pendingPermissions : []));
   const [wide, setWide] = useState(false);
   return (
-    <div className={`${wide ? "w-[580px] xl:w-[680px]" : "w-[360px] lg:w-[400px]"} h-full shrink-0 border-l border-[var(--hairline)] transition-[width] duration-200`}>
+    <div
+      className={`${wide ? "w-[min(580px,90%)] xl:w-[680px]" : "w-[min(360px,90%)] xl:w-[400px]"} h-full shrink-0 border-l border-[var(--hairline)] bg-[var(--ink-2)] transition-[width] duration-200 absolute right-0 top-0 bottom-0 z-40 shadow-[-24px_0_48px_-24px_rgba(0,0,0,0.8)] xl:static xl:z-auto xl:shadow-none`}
+    >
       <AgentSidePanel
         session={session}
         pendingPermissions={pending}
@@ -134,7 +136,7 @@ export const WorkView: React.FC = () => {
   );
 
   return (
-    <div className="flex-1 flex min-h-0">
+    <div className="relative flex-1 flex min-h-0">
       <div className="flex-1 flex flex-col min-w-0 relative">
         {isEmpty ? (
           <WorkEmptyState composer={composer("hero")} disabled={isStreaming} />

@@ -177,7 +177,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ isOpen, onClose 
 
         {/* Barra de Busca de Atalhos */}
         <div className="px-6 pt-4 pb-2">
-          <div className="flex items-center gap-2 px-3 py-2 rounded-[var(--radius-md)] bg-[var(--surface-hover)] border border-[var(--border)] focus-within:border-[rgba(139,124,255,0.55)]">
+          <div className="flex items-center gap-2 px-3 py-2 rounded-[var(--radius-md)] bg-[var(--surface-hover)] border border-[var(--border)] focus-within:border-white/[0.18]">
             <Search className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
             <input
               type="text"

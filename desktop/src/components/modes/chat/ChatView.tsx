@@ -119,7 +119,7 @@ export const ChatView: React.FC = () => {
             Pergunte, peça uma ideia ou uma resposta rápida. Para executar algo no PC, use o{" "}
             <kbd className="font-mono text-[12.5px] text-white">Work</kbd> (Ctrl 2).
           </p>
-          <div className="animate-rise" style={{ animationDelay: "120ms" }}>
+          <div className="relative z-20 animate-rise" style={{ animationDelay: "120ms" }}>
             {composer("hero")}
           </div>
           <div className="grid grid-cols-2 gap-2.5 mt-5">

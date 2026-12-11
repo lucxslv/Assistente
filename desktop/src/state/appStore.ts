@@ -37,7 +37,8 @@ export const appStore = createStore<AppState>({
   settingsTab: "account",
   paletteOpen: false,
   shortcutsOpen: false,
-  workPanelOpen: true,
+  // Em janelas estreitas o painel vira gaveta sobreposta: começa fechado.
+  workPanelOpen: typeof window === "undefined" || window.innerWidth >= 1280,
   pendingModeChoice: null,
 });
 

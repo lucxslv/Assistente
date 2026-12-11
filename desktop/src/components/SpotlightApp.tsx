@@ -411,7 +411,7 @@ export const SpotlightApp: React.FC = () => {
 
         {/* Campo de Entrada Inspirado no Composer */}
         <div className="p-3.5 bg-[var(--surface)]">
-          <div className="w-full bg-[var(--surface-hover)] border border-[var(--border)] rounded-[var(--radius-md)] p-3 transition-all focus-within:border-[rgba(139,124,255,0.55)] focus-within:shadow-[0_0_0_2px_rgba(139,124,255,0.12)]">
+          <div className="w-full bg-[var(--surface-hover)] border border-[var(--border)] rounded-[var(--radius-md)] p-3 transition-all focus-within:border-white/[0.18] focus-within:shadow-[0_0_0_4px_rgba(255,255,255,0.03)]">
             <textarea
               ref={textareaRef}
               rows={1}
