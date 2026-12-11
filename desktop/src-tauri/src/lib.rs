@@ -15,6 +15,7 @@ pub mod folders;
 pub mod input;
 pub mod guards;
 pub mod music;
+pub mod pty;
 pub mod system;
 
 #[derive(Serialize, Clone, Copy)]
@@ -1094,6 +1095,10 @@ pub fn run() {
             background::get_background_process_logs,
             background::list_background_processes,
             background::kill_background_process,
+            pty::pty_spawn,
+            pty::pty_write,
+            pty::pty_resize,
+            pty::pty_kill,
             music::read_music_file,
             start_local_backend,
             // Host Service

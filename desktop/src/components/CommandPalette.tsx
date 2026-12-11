@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   Plus,
   Settings as SettingsIcon,
@@ -13,8 +13,9 @@ import {
   VolumeX,
   Camera,
   Smartphone,
+  SquareTerminal,
 } from "lucide-react";
-import { Thread } from "../types";
+import { Mode, Thread } from "../types";
 import { executeDeviceTool } from "../services/deviceExecutor";
 
 interface CommandPaletteProps {
@@ -26,6 +27,9 @@ interface CommandPaletteProps {
   onOpenSettings: () => void;
   onSendMessage: (text: string) => void;
   onOpenMobilePair?: () => void;
+  /** Modo atual e troca de modo (Chat / Work). */
+  mode?: Mode;
+  onSwitchMode?: (mode: Mode) => void;
 }
 
 interface PaletteAction {
@@ -46,6 +50,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onOpenSettings,
   onSendMessage,
   onOpenMobilePair,
+  mode = "chat",
+  onSwitchMode,
 }) => {
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -62,9 +68,24 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   // Ações base do Charlie Spotlight
   const baseActions: PaletteAction[] = [
+    ...(onSwitchMode
+      ? [
+          {
+            id: "action-switch-mode",
+            title: mode === "chat" ? "Ir para o Work (execução autônoma)" : "Ir para o Chat (conversa direta)",
+            category: "Ações Rápidas" as const,
+            icon: mode === "chat" ? SquareTerminal : MessageSquare,
+            shortcut: mode === "chat" ? "Ctrl+2" : "Ctrl+1",
+            run: () => {
+              onClose();
+              onSwitchMode(mode === "chat" ? "work" : "chat");
+            },
+          },
+        ]
+      : []),
     {
       id: "action-new-chat",
-      title: "Nova Conversa",
+      title: mode === "work" ? "Nova Sessão Work" : "Nova Conversa",
       category: "Ações Rápidas",
       icon: Plus,
       shortcut: "Ctrl+N",
@@ -176,7 +197,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     id: `thread-${t.id}`,
     title: t.name || "Conversa sem título",
     category: "Conversas",
-    icon: MessageSquare,
+    icon: t.mode === "work" ? SquareTerminal : MessageSquare,
     run: () => {
       onSelectThread(t.id);
       onClose();

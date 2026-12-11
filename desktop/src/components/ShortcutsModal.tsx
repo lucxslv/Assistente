@@ -42,8 +42,53 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ isOpen, onClose 
       category: "navigation",
     },
     {
+      keys: ["Ctrl", "1"],
+      description: "Ir para o Chat (conversa direta)",
+      category: "navigation",
+    },
+    {
+      keys: ["Ctrl", "2"],
+      description: "Ir para o Work (execução autônoma com aprovação de ações)",
+      category: "navigation",
+    },
+    {
       keys: ["Ctrl", "N"],
-      description: "Criar uma Nova Conversa limpa",
+      description: "Nova conversa no modo atual",
+      category: "navigation",
+    },
+    {
+      keys: ["Ctrl", "K"],
+      description: "Paleta de comandos",
+      category: "navigation",
+    },
+    {
+      keys: ["Ctrl", "B"],
+      description: "Mostrar ou ocultar o painel de workspace (também Ctrl+\\)",
+      category: "navigation",
+    },
+    {
+      keys: ["Ctrl", "Shift", "D"],
+      description: "Workspace: alterações (diffs)",
+      category: "navigation",
+    },
+    {
+      keys: ["Ctrl", "`"],
+      description: "Workspace: terminal (interativo e linha a linha)",
+      category: "navigation",
+    },
+    {
+      keys: ["Ctrl", "Shift", "F"],
+      description: "Workspace: arquivos do projeto",
+      category: "navigation",
+    },
+    {
+      keys: ["Ctrl", "Shift", "B"],
+      description: "Workspace: preview / web",
+      category: "navigation",
+    },
+    {
+      keys: ["Ctrl", "Shift", "E"],
+      description: "Workspace: execuções",
       category: "navigation",
     },
     {
@@ -75,12 +120,17 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ isOpen, onClose 
     },
     {
       keys: ["Ctrl", "L"],
-      description: "Limpar histórico da conversa ativa",
+      description: "Limpar as mensagens da tela (pode desfazer)",
       category: "composer",
     },
     {
-      keys: ["Ctrl", "M"],
-      description: "Alternar modo de voz (Respostas faladas vs. Silencioso)",
+      keys: ["Esc"],
+      description: "Interromper a resposta ou execução em andamento (no campo de mensagem)",
+      category: "composer",
+    },
+    {
+      keys: ["Ctrl", "Shift", "M"],
+      description: "Parear o celular",
       category: "composer",
     },
     {
@@ -152,7 +202,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ isOpen, onClose 
 
         {/* Barra de Busca de Atalhos */}
         <div className="px-6 pt-4 pb-2">
-          <div className="flex items-center gap-2 px-3 py-2 rounded-[var(--radius-md)] bg-[var(--surface-hover)] border border-[var(--border)] focus-within:border-[rgba(139,124,255,0.55)]">
+          <div className="flex items-center gap-2 px-3 py-2 rounded-[var(--radius-md)] bg-[var(--surface-hover)] border border-[var(--border)] focus-within:border-white/[0.18]">
             <Search className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
             <input
               type="text"

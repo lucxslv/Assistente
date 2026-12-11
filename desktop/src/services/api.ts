@@ -1,4 +1,4 @@
-import { Message, Settings, Thread, StreamEvent } from "../types";
+import { Message, Mode, Settings, Thread, StreamEvent } from "../types";
 import { invoke } from "@tauri-apps/api/core";
 import { executeDeviceTool } from "./deviceExecutor";
 
@@ -424,14 +424,25 @@ export async function fetchThreads(): Promise<Thread[]> {
   }
 }
 
-export async function createThread(name: string = "Novo Chat"): Promise<Thread> {
+export async function createThread(name: string = "Novo Chat", mode: Mode = "chat"): Promise<Thread> {
   const res = await apiFetch("/threads", {
     method: "POST",
     headers: getAuthHeaders(),
-    body: JSON.stringify({ name }),
+    body: JSON.stringify({ name, mode }),
   });
   if (!res.ok) throw new Error("Falha ao criar conversa");
-  return res.json();
+  const thread: Thread = await res.json();
+  return { ...thread, mode: thread.mode ?? mode };
+}
+
+/** Troca o modo de uma conversa existente, preservando o histórico. */
+export async function updateThreadMode(threadId: string, mode: Mode): Promise<void> {
+  const res = await apiFetch(`/threads/${encodeURIComponent(threadId)}`, {
+    method: "PATCH",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ mode }),
+  });
+  if (!res.ok) throw new Error("Falha ao trocar o modo da conversa");
 }
 
 export async function fetchThreadSteps(threadId: string): Promise<Message[]> {

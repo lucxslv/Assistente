@@ -119,12 +119,18 @@ html.spotlight-window, body.spotlight-window, #root.spotlight-window {
 /* Texto selecionável onde importa (mensagens, código) */
 .selectable { user-select: text; }
 
-/* Foco visível apenas para teclado */
-:focus { outline: none; }
-:focus-visible {
-  outline: 2px solid rgba(139, 124, 255, 0.7);
-  outline-offset: 2px;
-  border-radius: 8px;
+/* Foco visível apenas para teclado, em tom neutro. Fica na camada base para
+   que utilitários (outline-none, focus-within do contêiner) possam sobrescrever.
+   Campos de texto não ganham contorno: o contêiner já indica o foco. */
+@layer base {
+  :focus { outline: none; }
+  :focus-visible {
+    outline: 1.5px solid rgba(255, 255, 255, 0.32);
+    outline-offset: 2px;
+  }
+  input:focus-visible,
+  textarea:focus-visible,
+  [contenteditable]:focus-visible { outline: none; }
 }
 
 /* Alvos de toque (Windows com tela touch / tablets) */

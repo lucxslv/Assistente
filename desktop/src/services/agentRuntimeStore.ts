@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { shallowEqual, useSelector } from "../state/store";
 import {
   AgentSession,
   AgentTask,
@@ -39,6 +40,34 @@ const STORAGE_KEY_PERMISSIONS = "charlie_agent_perms_v1_2";
  * Gerencia o ciclo de vida:
  * GOAL -> PLANNER -> DAG TASK GRAPH -> EXECUTOR -> PERMISSION ENGINE -> LOCAL RUNTIME -> VERIFIER -> NEXT TASK
  */
+/**
+ * Retrato imutável do runtime para a UI. O motor muta `session` internamente;
+ * a cada `notify()` geramos um retrato novo (sessão e listas copiadas), o que
+ * permite seletores com igualdade rasa sem re-render a cada log.
+ */
+export interface AgentSnapshot {
+  session: AgentSession | null;
+  permissions: PermissionRequest[];
+  pendingPermissions: PermissionRequest[];
+  logs: AgentLogEntry[];
+  history: AgentSession[];
+}
+
+const cloneSession = (s: AgentSession): AgentSession => ({
+  ...s,
+  tasks: [...(s.tasks || [])],
+  artifacts: [...(s.artifacts || [])],
+  terminals: [...(s.terminals || [])],
+  files: [...(s.files || [])],
+  changes: [...(s.changes || [])],
+  changeSets: s.changeSets ? [...s.changeSets] : s.changeSets,
+  backgroundTasks: [...(s.backgroundTasks || [])],
+  uploads: [...(s.uploads || [])],
+  media: [...(s.media || [])],
+  subagents: [...(s.subagents || [])],
+  evidence: [...(s.evidence || [])],
+});
+
 class AgentRuntimeStore {
   private session: AgentSession | null = null;
   private permissions: PermissionRequest[] = [];
@@ -50,9 +79,36 @@ class AgentRuntimeStore {
   private isExecutingLoop: boolean = false;
   private failureMemory: Map<string, { error: string; count: number }> = new Map();
   private trustedToolsInProject: Set<string> = new Set();
+  private snapshot: AgentSnapshot = {
+    session: null,
+    permissions: [],
+    pendingPermissions: [],
+    logs: [],
+    history: [],
+  };
 
   constructor() {
     this.loadFromStorage();
+    this.rebuildSnapshot();
+    // O histórico vive em outro store: quando ele muda, o retrato também muda.
+    agentHistoryStore.subscribe(() => {
+      this.rebuildSnapshot();
+      this.emit();
+    });
+  }
+
+  private rebuildSnapshot() {
+    this.snapshot = {
+      session: this.session ? cloneSession(this.session) : null,
+      permissions: [...this.permissions],
+      pendingPermissions: this.permissions.filter((p) => p.status === "pending"),
+      logs: [...this.logs],
+      history: agentHistoryStore.getHistory(),
+    };
+  }
+
+  public getSnapshot(): AgentSnapshot {
+    return this.snapshot;
   }
 
   private notify() {
@@ -60,6 +116,11 @@ class AgentRuntimeStore {
     if (this.session) {
       agentHistoryStore.saveSession(this.session);
     }
+    this.rebuildSnapshot();
+    this.emit();
+  }
+
+  private emit() {
     this.listeners.forEach((listener) => {
       try {
         listener();
@@ -629,18 +690,66 @@ class AgentRuntimeStore {
   }
 
   /**
+   * Cria uma sessão só de registro para um turno do Work. Quem executa é o
+   * servidor (stream do chat); o workBridge espelha os passos aqui. Não
+   * decompõe o objetivo, não sincroniza com /agent/goal e não dispara o loop
+   * autônomo local, para não haver ações locais paralelas ao stream.
+   */
+  private startPassiveSession(goal: string, project: string) {
+    const sessionId = `session_${Date.now()}`;
+    const now = new Date().toISOString();
+    this.session = {
+      id: sessionId,
+      goal,
+      project,
+      status: "running",
+      progress: 0,
+      currentTaskId: `${sessionId}_turn`,
+      tasks: [
+        {
+          id: `${sessionId}_turn`,
+          title: goal.length > 80 ? `${goal.slice(0, 77)}…` : goal,
+          status: "running",
+          dependencies: [],
+          attempts: 1,
+          maxAttempts: 1,
+          startedAt: now,
+        },
+      ],
+      startedAt: now,
+      updatedAt: now,
+      artifacts: [],
+      terminals: [],
+      files: [],
+      changes: [],
+      changeSets: [],
+      backgroundTasks: [],
+      uploads: [],
+      media: [],
+      subagents: [],
+      evidence: [],
+    };
+    this.failureMemory.clear();
+    this.addLog("SYSTEM", `Nova sessão Work: [${goal}]`);
+    this.emitEvent("agent.started", { sessionId, goal, project });
+    this.notify();
+  }
+
+  /**
    * Garante a inicialização ou atualização da sessão atrelada à conversa em tempo real.
    * Preserva arquivos e artefatos previamente descobertos na conversa.
    */
-  public ensureConversationalSession(goal: string, project: string = "Charlie") {
-    const prevFiles = this.session?.files || [];
-    const prevArtifacts = this.session?.artifacts || [];
-    const prevChanges = this.session?.changes || [];
-    const prevTerminals = this.session?.terminals || [];
-
-    this.startGoal(goal, project);
+  public ensureConversationalSession(goal: string, project: string = "Charlie", threadId?: string) {
+    // Só herda arquivos/artefatos se a sessão anterior é da mesma conversa Work.
+    const sameThread = !threadId || !this.session?.threadId || this.session.threadId === threadId;
+    const prevFiles = sameThread ? this.session?.files || [] : [];
+    const prevArtifacts = sameThread ? this.session?.artifacts || [] : [];
+    const prevChanges = sameThread ? this.session?.changes || [] : [];
+    const prevTerminals = sameThread ? this.session?.terminals || [] : [];
+    this.startPassiveSession(goal, project);
 
     if (this.session) {
+      if (threadId) this.session.threadId = threadId;
       // Mescla arquivos prévios da conversa sem duplicar por caminho
       const existingPaths = new Set(this.session.files.map((f) => f.path));
       for (const pf of prevFiles) {
@@ -1649,7 +1758,29 @@ ${t3 ? t3.slice(0, 1500) : "Processos auditados sem bloqueios ou falhas crítica
 // Instância singleton global do Runtime Store
 export const agentRuntimeStore = new AgentRuntimeStore();
 
-// ================= React Hook para Consumo na UI =================
+// ================= Hooks para Consumo na UI =================
+const subscribeAgent = (listener: () => void) => agentRuntimeStore.subscribe(listener);
+const getAgentSnapshot = () => agentRuntimeStore.getSnapshot();
+
+/**
+ * Lê só a fatia do runtime que o componente usa. Prefira este hook a `useAgentRuntime`:
+ * `useAgent(s => s.session?.status)` não redesenha quando chega um log novo.
+ */
+export function useAgent<T>(
+  selector: (snapshot: AgentSnapshot) => T,
+  isEqual: (a: T, b: T) => boolean = shallowEqual
+): T {
+  return useSelector(subscribeAgent, getAgentSnapshot, selector, isEqual);
+}
+
+/** Sessão do agente ligada a uma conversa Work: a ativa, ou a última salva no histórico. */
+export function selectSessionForThread(snapshot: AgentSnapshot, threadId: string | null): AgentSession | null {
+  if (!threadId) return null;
+  if (snapshot.session?.threadId === threadId) return snapshot.session;
+  return snapshot.history.find((h) => h.threadId === threadId) || null;
+}
+
+/** @deprecated Redesenha a cada mudança do runtime. Use `useAgent(selector)`. */
 export function useAgentRuntime() {
   const [, setTick] = useState(0);
 
@@ -1662,10 +1793,11 @@ export function useAgentRuntime() {
     };
   }, []);
 
+  const snapshot = agentRuntimeStore.getSnapshot();
   return {
-    session: agentRuntimeStore.getSession(),
-    permissions: agentRuntimeStore.getPermissions(),
-    pendingPermissions: agentRuntimeStore.getPendingPermissions(),
+    session: snapshot.session,
+    permissions: snapshot.permissions,
+    pendingPermissions: snapshot.pendingPermissions,
     logs: agentRuntimeStore.getLogs(),
     processes: agentRuntimeStore.getProcesses(),
     events: agentRuntimeStore.getEvents(),

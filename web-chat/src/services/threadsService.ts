@@ -43,6 +43,7 @@ interface ApiThread {
   is_archived?: boolean;
   pinnedAt?: string | null;
   archivedAt?: string | null;
+  mode?: string;
 }
 
 function normalizeThread(raw: ApiThread): Thread {
@@ -56,6 +57,7 @@ function normalizeThread(raw: ApiThread): Thread {
     isArchived: Boolean(raw.isArchived ?? raw.is_archived ?? false),
     pinnedAt: raw.pinnedAt ?? null,
     archivedAt: raw.archivedAt ?? null,
+    mode: raw.mode === 'work' ? 'work' : 'chat',
   };
 }
 

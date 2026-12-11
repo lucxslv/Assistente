@@ -539,7 +539,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             value={profileName}
                             onChange={(e) => setProfileName(e.target.value)}
                             placeholder="Como o Charlie deve chamar você"
-                            className="w-full px-3 py-1.5 rounded-lg bg-[var(--surface-elevated)] border border-[var(--border)] text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                            className="w-full px-3 py-1.5 rounded-lg bg-[var(--surface-elevated)] border border-[var(--border)] text-xs text-[var(--text-primary)] outline-none focus:border-white/[0.18]"
                           />
                         </div>
                         <div>
@@ -551,7 +551,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             value={profileUsername}
                             onChange={(e) => setProfileUsername(e.target.value)}
                             placeholder="ex: lucas"
-                            className="w-full px-3 py-1.5 rounded-lg bg-[var(--surface-elevated)] border border-[var(--border)] text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                            className="w-full px-3 py-1.5 rounded-lg bg-[var(--surface-elevated)] border border-[var(--border)] text-xs text-[var(--text-primary)] outline-none focus:border-white/[0.18]"
                           />
                         </div>
                       </div>
@@ -566,7 +566,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             value={profileWebsite}
                             onChange={(e) => setProfileWebsite(e.target.value)}
                             placeholder="https://..."
-                            className="w-full px-3 py-1.5 rounded-lg bg-[var(--surface-elevated)] border border-[var(--border)] text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                            className="w-full px-3 py-1.5 rounded-lg bg-[var(--surface-elevated)] border border-[var(--border)] text-xs text-[var(--text-primary)] outline-none focus:border-white/[0.18]"
                           />
                         </div>
                         <div>
@@ -578,7 +578,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             value={profileAvatarUrl}
                             onChange={(e) => setProfileAvatarUrl(e.target.value)}
                             placeholder="https://.../avatar.png"
-                            className="w-full px-3 py-1.5 rounded-lg bg-[var(--surface-elevated)] border border-[var(--border)] text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                            className="w-full px-3 py-1.5 rounded-lg bg-[var(--surface-elevated)] border border-[var(--border)] text-xs text-[var(--text-primary)] outline-none focus:border-white/[0.18]"
                           />
                         </div>
                       </div>
@@ -592,7 +592,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           value={profileBio}
                           onChange={(e) => setProfileBio(e.target.value)}
                           placeholder="Resumo profissional ou preferências de trabalho..."
-                          className="w-full px-3 py-1.5 rounded-lg bg-[var(--surface-elevated)] border border-[var(--border)] text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)] resize-none"
+                          className="w-full px-3 py-1.5 rounded-lg bg-[var(--surface-elevated)] border border-[var(--border)] text-xs text-[var(--text-primary)] outline-none focus:border-white/[0.18] resize-none"
                         />
                       </div>
 
@@ -1237,7 +1237,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         value={chatterboxApiUrl}
                         onChange={(e) => setChatterboxApiUrl(e.target.value)}
                         placeholder="https://seu-usuario--chatterbox-tts-chatterboxservice-tts.modal.run"
-                        className="w-full text-xs px-3 py-1.5 rounded-lg bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)] font-mono"
+                        className="w-full text-xs px-3 py-1.5 rounded-lg bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text-primary)] focus:outline-none focus:border-white/[0.18] font-mono"
                       />
                       <p className="text-[10px] text-[var(--text-muted)] mt-1">
                         URL gerada ao rodar <code className="text-zinc-300">modal deploy server/modal_chatterbox.py</code> no terminal.
@@ -1296,7 +1296,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           value={elevenLabsKey}
                           onChange={(e) => setElevenLabsKey(e.target.value)}
                           placeholder="Cole sua chave xi-api-key..."
-                          className="w-full text-xs px-3 py-1.5 pr-8 rounded-lg bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                          className="w-full text-xs px-3 py-1.5 pr-8 rounded-lg bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text-primary)] focus:outline-none focus:border-white/[0.18]"
                         />
                         <button
                           type="button"
@@ -1317,7 +1317,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         value={elevenLabsVoiceId}
                         onChange={(e) => setElevenLabsVoiceId(e.target.value)}
                         placeholder="Ex: 21m00Tcm4TlvDq8ikWAM ou ID da sua voz clonada"
-                        className="w-full text-xs px-3 py-1.5 rounded-lg bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                        className="w-full text-xs px-3 py-1.5 rounded-lg bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text-primary)] focus:outline-none focus:border-white/[0.18]"
                       />
                     </div>
                   </div>
@@ -1382,7 +1382,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     type="checkbox"
                     checked={wakeWordEnabled}
                     onChange={(e) => setWakeWordEnabled(e.target.checked)}
-                    className="rounded border-[var(--border)] text-[var(--accent)] focus:ring-[var(--accent)] w-4 h-4 cursor-pointer"
+                    className="rounded border-[var(--border)] text-[var(--accent)] focus:ring-white/30 w-4 h-4 cursor-pointer"
                   />
                 </div>
               </div>
@@ -1434,7 +1434,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       type="checkbox"
                       checked={autostart}
                       onChange={(e) => setAutostart(e.target.checked)}
-                      className="rounded border-[var(--border)] text-[var(--accent)] focus:ring-[var(--accent)] w-4 h-4 cursor-pointer"
+                      className="rounded border-[var(--border)] text-[var(--accent)] focus:ring-white/30 w-4 h-4 cursor-pointer"
                     />
                   </div>
 
@@ -1451,7 +1451,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       type="checkbox"
                       checked={minimizeToTray}
                       onChange={(e) => setMinimizeToTray(e.target.checked)}
-                      className="rounded border-[var(--border)] text-[var(--accent)] focus:ring-[var(--accent)] w-4 h-4 cursor-pointer"
+                      className="rounded border-[var(--border)] text-[var(--accent)] focus:ring-white/30 w-4 h-4 cursor-pointer"
                     />
                   </div>
                 </div>
@@ -1475,7 +1475,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         placeholder="http://homeassistant.local:8123"
                         value={homeAssistantUrl}
                         onChange={(e) => setHomeAssistantUrl(e.target.value)}
-                        className="w-full bg-[var(--surface-elevated)] border border-[var(--border)] rounded-lg px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+                        className="w-full bg-[var(--surface-elevated)] border border-[var(--border)] rounded-lg px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-white/[0.18]"
                       />
                     </div>
 
@@ -1488,7 +1488,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         placeholder="Insira o token gerado no perfil do Home Assistant"
                         value={homeAssistantToken}
                         onChange={(e) => setHomeAssistantToken(e.target.value)}
-                        className="w-full bg-[var(--surface-elevated)] border border-[var(--border)] rounded-lg px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+                        className="w-full bg-[var(--surface-elevated)] border border-[var(--border)] rounded-lg px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-white/[0.18]"
                       />
                     </div>
                   </div>
