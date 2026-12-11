@@ -225,6 +225,9 @@ async def init_db_pool() -> Optional[asyncpg.Pool]:
                             created_at TIMESTAMPTZ DEFAULT NOW()
                         );
                         CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON public.auth_sessions(user_id);
+                        -- Sessões de conta Supabase reconferem a conta (excluída/banida) a cada hora.
+                        ALTER TABLE public.auth_sessions ADD COLUMN IF NOT EXISTS auth_provider TEXT;
+                        ALTER TABLE public.auth_sessions ADD COLUMN IF NOT EXISTS upstream_checked_at TIMESTAMPTZ;
 
                         CREATE TABLE IF NOT EXISTS public.revoked_tokens (
                             token_hash TEXT PRIMARY KEY,

@@ -115,10 +115,11 @@ async def test_db_session_renewal_is_bounded_to_once_a_day():
         assert await auth_module._load_local_session("charlie_sess_x") == {"id": "u7"}
 
     sql = " ".join(conn.execute.await_args.args[0].split())
-    assert "SET expires_at = NOW() + make_interval(secs => $2)" in sql
+    assert "NOW() + make_interval(secs => $2)" in sql
+    assert "created_at + make_interval(secs => $4)" in sql  # teto absoluto
     assert "expires_at < NOW() + make_interval(secs => $3)" in sql
-    ttl, threshold = conn.execute.await_args.args[2:]
-    assert ttl == 30 * 86400 and threshold == 29 * 86400
+    ttl, threshold, max_age = conn.execute.await_args.args[2:]
+    assert ttl == 30 * 86400 and threshold == 29 * 86400 and max_age == 90 * 86400
 
 
 @pytest.mark.asyncio
@@ -144,3 +145,122 @@ def test_doctor_warns_when_local_engine_cannot_see_cloud_sessions(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", "")
     codes = {w["code"] for w in doctor.collect_environment(include_folders=False)["warnings"]}
     assert "database_missing" in codes
+
+
+
+# ---- Conta removida ou banida no Supabase (revisão do PR #12) ----
+
+import datetime as _dt
+
+
+class _FakeConn:
+    """auth_sessions + auth.users do Postgres do Supabase."""
+
+    def __init__(self, session_row, account_row=None, account_error=None):
+        self.session_row = session_row
+        self.account_row = account_row
+        self.account_error = account_error
+        self.executed = []
+        self.account_queries = 0
+
+    async def fetchrow(self, sql, *args):
+        if "auth.users" in sql:
+            self.account_queries += 1
+            if self.account_error:
+                raise self.account_error
+            return self.account_row
+        return self.session_row
+
+    async def execute(self, sql, *args):
+        self.executed.append((" ".join(sql.split()), args))
+
+
+def _pool_for(conn):
+    class Scope:
+        async def __aenter__(self):
+            return conn
+
+        async def __aexit__(self, *a):
+            return None
+
+    pool = MagicMock()
+    pool.acquire = MagicMock(side_effect=lambda: Scope())
+    return pool
+
+
+def _supabase_session(due=True):
+    return {"user_id": "uuid-1", "user_info": {"id": "uuid-1"}, "auth_provider": "supabase", "upstream_due": due}
+
+
+async def _load_with(conn):
+    with patch("api.routes.auth.get_or_init_db_pool", AsyncMock(return_value=_pool_for(conn))):
+        return await auth_module._load_local_session("charlie_sess_y")
+
+
+@pytest.mark.asyncio
+async def test_deleted_supabase_account_revokes_all_its_sessions():
+    conn = _FakeConn(_supabase_session(), account_row=None)  # sumiu de auth.users
+    assert await _load_with(conn) is None
+    revoke = [sql for sql, args in conn.executed if "SET revoked_at = NOW()" in sql]
+    assert revoke and "WHERE user_id = $1" in revoke[0]
+
+
+@pytest.mark.asyncio
+async def test_soft_deleted_or_banned_account_is_gone():
+    future = _dt.datetime.now(_dt.timezone.utc) + _dt.timedelta(days=3)
+    for account in ({"deleted_at": _dt.datetime.now(_dt.timezone.utc), "banned_until": None},
+                    {"deleted_at": None, "banned_until": future}):
+        assert await _load_with(_FakeConn(_supabase_session(), account_row=account)) is None
+
+
+@pytest.mark.asyncio
+async def test_active_account_is_rechecked_and_session_continues():
+    past = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=1)
+    conn = _FakeConn(_supabase_session(), account_row={"deleted_at": None, "banned_until": past})
+    assert await _load_with(conn) == {"id": "uuid-1"}
+    assert any("SET upstream_checked_at = NOW()" in sql for sql, _ in conn.executed)
+    assert not any("revoked_at" in sql for sql, _ in conn.executed)
+
+
+@pytest.mark.asyncio
+async def test_account_is_only_rechecked_once_an_hour():
+    conn = _FakeConn(_supabase_session(due=False), account_row=None)
+    assert await _load_with(conn) == {"id": "uuid-1"}
+    assert conn.account_queries == 0
+
+
+@pytest.mark.asyncio
+async def test_check_failure_keeps_session_but_absolute_cap_still_applies():
+    conn = _FakeConn(_supabase_session(), account_error=RuntimeError("permission denied for schema auth"))
+    assert await _load_with(conn) == {"id": "uuid-1"}
+    assert not any("revoked_at" in sql for sql, _ in conn.executed)
+    assert not any("upstream_checked_at" in sql for sql, _ in conn.executed)  # tenta de novo depois
+    renewal = [sql for sql, _ in conn.executed if "LEAST(" in sql]
+    assert renewal and "created_at + make_interval(secs => $4)" in renewal[0]
+
+
+@pytest.mark.asyncio
+async def test_local_sessions_do_not_query_supabase():
+    conn = _FakeConn({"user_id": "u", "user_info": {"id": "u"}, "auth_provider": "local", "upstream_due": True})
+    assert await _load_with(conn) == {"id": "u"}
+    assert conn.account_queries == 0
+
+
+@pytest.mark.asyncio
+async def test_memory_session_respects_absolute_cap():
+    token = auth_module._issue_local_session_token({"id": "u5"})
+    _, info = auth_module._local_issued_sessions[token]
+    long_ago = time.time() - auth_module.SESSION_MAX_AGE_SECONDS + 60
+    auth_module._local_session_created[token] = long_ago
+    auth_module._local_issued_sessions[token] = (time.time() + 30, info)
+    assert await auth_module._load_local_session(token)
+    exp, _ = auth_module._local_issued_sessions[token]
+    assert exp <= long_ago + auth_module.SESSION_MAX_AGE_SECONDS + 1
+
+
+@pytest.mark.asyncio
+async def test_supabase_login_marks_session_for_upstream_checks():
+    issued = AsyncMock(return_value="charlie_sess_z")
+    with patch("api.routes.auth._issue_session", issued):
+        await _login()
+    assert issued.await_args.kwargs.get("provider") == "supabase"

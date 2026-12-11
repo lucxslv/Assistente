@@ -173,21 +173,34 @@ def _verify_password_hash(password: str, encoded: str) -> bool:
 SESSION_TTL_SECONDS = 86400 * 30
 # Renova no máximo uma vez por dia por sessão (evita um UPDATE a cada requisição).
 SESSION_RENEW_AFTER_SECONDS = 86400
+# Teto absoluto desde o login, mesmo com uso contínuo.
+SESSION_MAX_AGE_SECONDS = 86400 * 90
+# Sessões de conta Supabase reconferem a conta (excluída ou banida?) a cada hora: o
+# mesmo limite que o JWT de 1 h do Supabase dava antes.
+UPSTREAM_RECHECK_SECONDS = 3600
+_local_session_created: dict[str, float] = {}
 
 
 def _issue_local_session_token(user_info: dict, ttl_seconds: int = SESSION_TTL_SECONDS) -> str:
     tok = f"charlie_sess_{secrets.token_urlsafe(32)}"
     now = time.time()
     while len(_local_issued_sessions) >= 500:
-        _local_issued_sessions.popitem(last=False)
+        old_tok, _ = _local_issued_sessions.popitem(last=False)
+        _local_session_created.pop(old_tok, None)
     _local_issued_sessions[tok] = (now + ttl_seconds, dict(user_info))
+    _local_session_created[tok] = now
     _token_cache.set(tok, dict(user_info))
     return tok
 
 
-async def _issue_session(user_info: dict, ttl_seconds: int = SESSION_TTL_SECONDS) -> str:
+async def _issue_session(
+    user_info: dict, ttl_seconds: int = SESSION_TTL_SECONDS, provider: str = "local"
+) -> str:
     """Emite sessão local e a persiste no banco: em serverless cada requisição pode
-    cair numa instância diferente, então a memória sozinha "desloga" o usuário."""
+    cair numa instância diferente, então a memória sozinha "desloga" o usuário.
+
+    `provider="supabase"` quando a senha foi conferida no Supabase: a sessão passa a
+    reconferir a conta lá (excluída ou banida) a cada UPSTREAM_RECHECK_SECONDS."""
     tok = _issue_local_session_token(user_info, ttl_seconds)
     pool = await get_or_init_db_pool()
     if pool:
@@ -195,14 +208,16 @@ async def _issue_session(user_info: dict, ttl_seconds: int = SESSION_TTL_SECONDS
             async with pool.acquire() as conn:
                 await conn.execute(
                     """
-                    INSERT INTO public.auth_sessions (token_hash, user_id, user_info, expires_at)
-                    VALUES ($1, $2, $3::jsonb, NOW() + make_interval(secs => $4))
+                    INSERT INTO public.auth_sessions
+                        (token_hash, user_id, user_info, expires_at, auth_provider, upstream_checked_at)
+                    VALUES ($1, $2, $3::jsonb, NOW() + make_interval(secs => $4), $5, NOW())
                     ON CONFLICT (token_hash) DO NOTHING;
                     """,
                     _hash_token(tok),
                     str(user_info.get("id") or ""),
                     json.dumps(user_info, default=str),
                     float(ttl_seconds),
+                    provider,
                 )
         except Exception as e:
             logger.warning(f"Aviso ao persistir sessão local: {e}")
@@ -216,25 +231,51 @@ async def _load_local_session(clean_token: str) -> Optional[dict]:
     if pool:
         try:
             async with pool.acquire() as conn:
+                th = _hash_token(clean_token)
                 row = await conn.fetchrow(
                     """
-                    SELECT user_info FROM public.auth_sessions
+                    SELECT user_id, user_info, auth_provider,
+                           (upstream_checked_at IS NULL
+                            OR upstream_checked_at < NOW() - make_interval(secs => $2)) AS upstream_due
+                    FROM public.auth_sessions
                     WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > NOW();
                     """,
-                    _hash_token(clean_token),
+                    th,
+                    float(UPSTREAM_RECHECK_SECONDS),
                 )
+                if row and row.get("auth_provider") == "supabase" and row.get("upstream_due"):
+                    state = await _supabase_account_state(conn, str(row["user_id"]))
+                    if state == "gone":
+                        # Conta excluída ou banida no Supabase: derruba todas as sessões dela.
+                        await conn.execute(
+                            "UPDATE public.auth_sessions SET revoked_at = NOW() "
+                            "WHERE user_id = $1 AND revoked_at IS NULL;",
+                            str(row["user_id"]),
+                        )
+                        logger.warning("Sessões revogadas: a conta %s não está mais ativa no Supabase.", row["user_id"])
+                        row = None
+                    elif state == "active":
+                        await conn.execute(
+                            "UPDATE public.auth_sessions SET upstream_checked_at = NOW() WHERE token_hash = $1;",
+                            th,
+                        )
                 if row:
-                    # Expiração deslizante: quem usa o app não precisa logar de novo.
+                    # Expiração deslizante (quem usa o app não precisa logar de novo),
+                    # limitada a SESSION_MAX_AGE_SECONDS desde o login.
                     await conn.execute(
                         """
                         UPDATE public.auth_sessions
-                        SET expires_at = NOW() + make_interval(secs => $2)
+                        SET expires_at = LEAST(
+                            NOW() + make_interval(secs => $2),
+                            created_at + make_interval(secs => $4)
+                        )
                         WHERE token_hash = $1
                           AND expires_at < NOW() + make_interval(secs => $3);
                         """,
-                        _hash_token(clean_token),
+                        th,
                         float(SESSION_TTL_SECONDS),
                         float(SESSION_TTL_SECONDS - SESSION_RENEW_AFTER_SECONDS),
+                        float(SESSION_MAX_AGE_SECONDS),
                     )
             if not row:
                 _local_issued_sessions.pop(clean_token, None)
@@ -252,9 +293,35 @@ async def _load_local_session(clean_token: str) -> Optional[dict]:
     if now >= exp:
         _local_issued_sessions.pop(clean_token, None)
         return None
-    _local_issued_sessions[clean_token] = (max(exp, now + SESSION_TTL_SECONDS), session_user)
+    created = _local_session_created.get(clean_token, now)
+    _local_issued_sessions[clean_token] = (
+        min(max(exp, now + SESSION_TTL_SECONDS), created + SESSION_MAX_AGE_SECONDS),
+        session_user,
+    )
     _local_issued_sessions.move_to_end(clean_token)
     return dict(session_user)
+
+
+async def _supabase_account_state(conn, user_id: str) -> str:
+    """Estado da conta no Supabase Auth: "active", "gone" (excluída/banida) ou "unknown".
+
+    O DATABASE_URL aponta para o Postgres do próprio Supabase, onde fica auth.users:
+    dá para conferir sem guardar refresh tokens nem a service key. Se a consulta falhar
+    (sem acesso ao schema auth), vale o teto absoluto da sessão.
+    """
+    try:
+        account = await conn.fetchrow(
+            "SELECT deleted_at, banned_until FROM auth.users WHERE id::text = $1;", user_id
+        )
+    except Exception as e:
+        logger.warning("Não foi possível conferir a conta %s no Supabase (%s).", user_id, type(e).__name__)
+        return "unknown"
+    if account is None or account["deleted_at"] is not None:
+        return "gone"
+    banned_until = account["banned_until"]
+    if banned_until is not None and banned_until > datetime.datetime.now(datetime.timezone.utc):
+        return "gone"
+    return "active"
 
 
 async def _is_token_revoked_in_db(clean_token: str) -> bool:
@@ -946,7 +1013,7 @@ async def register(data: RegisterRequest, request: Request, response: Response):
     }
 
     # Com a posse do e-mail confirmada pelo Supabase, o cliente recebe a sessão do Charlie.
-    token = await _issue_session(user_obj)
+    token = await _issue_session(user_obj, provider="supabase")
 
     response.set_cookie(
         key="charlie_session",
@@ -1157,7 +1224,7 @@ async def login(data: LoginRequest, request: Request, response: Response):
                     detail=f"Sua conta está suspensa: {user_dict.get('suspended_reason') or 'Contate o suporte.'}",
                 )
 
-            token = await _issue_session(user_dict)
+            token = await _issue_session(user_dict, provider="supabase")
 
             response.set_cookie(
                 key="charlie_session",
