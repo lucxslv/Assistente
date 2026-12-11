@@ -2,6 +2,8 @@ import React, { useState, useEffect } from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { SpotlightApp } from "./components/SpotlightApp";
+import { PanelWindowApp } from "./components/workspace/PanelWindowApp";
+import { isPanelWindow } from "./services/panelWindow";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import "katex/dist/katex.min.css";
 import "./index.css";
@@ -31,6 +33,8 @@ function Root() {
     }
   }, []);
 
+  // Janela própria do painel de workspace ("Abrir em nova janela").
+  if (isPanelWindow()) return <PanelWindowApp />;
   return isSpotlight ? <SpotlightApp /> : <App />;
 }
 

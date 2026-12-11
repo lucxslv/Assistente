@@ -1,14 +1,19 @@
-import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
+import React, { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FileDiff, FolderTree, Globe, LayoutGrid, ListTree, Loader2, SquareTerminal, X, type LucideIcon } from "lucide-react";
 import {
+  PANEL_DEFAULT_HEIGHT,
   PANEL_DEFAULT_WIDTH,
+  PANEL_MIN_HEIGHT,
   PANEL_MIN_WIDTH,
   panelActions,
+  PanelDock,
+  PanelRect,
   PanelTool,
   selectPanelOpen,
   useWorkspace,
 } from "../../state/workspaceStore";
 import { Kbd } from "./panelKit";
+import { DockIcon, iconBtnCls, MinimizeIcon, PanelLayoutMenu } from "./PanelLayoutMenu";
 import { DiffViewerPanel } from "./DiffViewerPanel";
 import { FileExplorerPanel } from "./FileExplorerPanel";
 import { TaskHistoryPanel } from "./TaskHistoryPanel";
@@ -66,52 +71,82 @@ const ToolBody: React.FC<{ tool: PanelTool }> = ({ tool }) => {
   }
 };
 
-/** Alça de 1px na borda esquerda: arrastar, setas do teclado, duplo clique volta ao padrão. */
-const ResizeHandle: React.FC<{ width: number; onLive: (w: number | null) => void }> = ({ width, onLive }) => {
-  const [dragging, setDragging] = useState(false);
-  const start = useRef<{ x: number; w: number } | null>(null);
-  const live = useRef(width);
+/* ───────────────────────── alças de redimensionar ───────────────────────── */
 
-  const clamp = (w: number) => Math.min(Math.max(PANEL_MIN_WIDTH, Math.round(window.innerWidth * 0.6)), Math.max(PANEL_MIN_WIDTH, w));
+type Edge = "left" | "right" | "top";
+
+/**
+ * Alça de 1px numa borda: arrastar, setas do teclado, duplo clique volta ao padrão.
+ * `value` é a largura (bordas laterais) ou a altura (borda de cima).
+ */
+const ResizeHandle: React.FC<{
+  edge: Edge;
+  value: number;
+  min: number;
+  max: () => number;
+  onLive: (v: number | null) => void;
+  onCommit: (v: number) => void;
+  onReset: () => void;
+}> = ({ edge, value, min, max, onLive, onCommit, onReset }) => {
+  const [dragging, setDragging] = useState(false);
+  const start = useRef<{ p: number; v: number } | null>(null);
+  const live = useRef(value);
+  const vertical = edge !== "top";
+  const clamp = (v: number) => Math.min(Math.max(min, max()), Math.max(min, Math.round(v)));
+  // Quanto o ponteiro andou "para dentro da conversa" aumenta o painel.
+  const delta = (pt: { clientX: number; clientY: number }) => {
+    const s = start.current!;
+    if (edge === "left") return s.p - pt.clientX;
+    if (edge === "right") return pt.clientX - s.p;
+    return s.p - pt.clientY;
+  };
+  const grow = edge === "right" ? "ArrowRight" : edge === "left" ? "ArrowLeft" : "ArrowUp";
+  const shrink = edge === "right" ? "ArrowLeft" : edge === "left" ? "ArrowRight" : "ArrowDown";
 
   return (
     <div
       role="separator"
-      aria-orientation="vertical"
+      aria-orientation={vertical ? "vertical" : "horizontal"}
       aria-label="Redimensionar painel"
-      aria-valuenow={width}
-      aria-valuemin={PANEL_MIN_WIDTH}
+      aria-valuenow={value}
+      aria-valuemin={min}
       tabIndex={0}
       onPointerDown={(e) => {
         e.preventDefault();
         (e.target as HTMLElement).setPointerCapture(e.pointerId);
-        start.current = { x: e.clientX, w: width };
-        live.current = width;
+        start.current = { p: vertical ? e.clientX : e.clientY, v: value };
+        live.current = value;
         setDragging(true);
       }}
       onPointerMove={(e) => {
         if (!start.current) return;
-        live.current = clamp(start.current.w + (start.current.x - e.clientX));
+        live.current = clamp(start.current.v + delta(e));
         onLive(live.current);
       }}
       onPointerUp={() => {
         if (!start.current) return;
         start.current = null;
         setDragging(false);
-        panelActions.setWidth(live.current);
+        onCommit(live.current);
         onLive(null);
       }}
-      onDoubleClick={() => panelActions.setWidth(PANEL_DEFAULT_WIDTH)}
+      onDoubleClick={onReset}
       onKeyDown={(e) => {
-        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        if (e.key === grow || e.key === shrink) {
           e.preventDefault();
-          panelActions.setWidth(width + (e.key === "ArrowLeft" ? 24 : -24));
+          onCommit(clamp(value + (e.key === grow ? 24 : -24)));
         }
       }}
-      className="group absolute -left-[3px] top-0 bottom-0 w-[7px] z-10 cursor-col-resize outline-none"
+      className={`group absolute z-10 outline-none ${
+        edge === "left"
+          ? "-left-[3px] top-0 bottom-0 w-[7px] cursor-col-resize"
+          : edge === "right"
+            ? "-right-[3px] top-0 bottom-0 w-[7px] cursor-col-resize"
+            : "-top-[3px] left-0 right-0 h-[7px] cursor-row-resize"
+      }`}
     >
       <span
-        className={`absolute left-[3px] top-0 bottom-0 w-px transition-colors ${
+        className={`absolute transition-colors ${vertical ? "left-[3px] top-0 bottom-0 w-px" : "top-[3px] left-0 right-0 h-px"} ${
           dragging ? "bg-white/40" : "bg-transparent group-hover:bg-white/20 group-focus-visible:bg-white/40"
         }`}
       />
@@ -119,74 +154,286 @@ const ResizeHandle: React.FC<{ width: number; onLive: (w: number | null) => void
   );
 };
 
+/* ───────────────────────── cabeçalho e faixa ───────────────────────── */
+
+const tabCls = (active: boolean) =>
+  `w-7 h-7 shrink-0 flex items-center justify-center rounded-[6px] cursor-pointer ${
+    active ? "bg-white/[0.08] text-white" : "text-[var(--text-muted)] hover:text-white hover:bg-white/[0.05]"
+  }`;
+
+/** Abas das ferramentas + controles do painel. `extra` substitui os controles (janela própria). */
+export const PanelHeader: React.FC<{
+  onDragStart?: (e: React.PointerEvent<HTMLDivElement>) => void;
+  controls?: React.ReactNode;
+  dragRegion?: boolean;
+}> = ({ onDragStart, controls, dragRegion }) => {
+  const tool = useWorkspace((s) => s.panel.tool);
+  const current = PANEL_TOOLS.find((t) => t.id === tool);
+  return (
+    <div
+      className={`h-10 shrink-0 flex items-center gap-0.5 px-1.5 border-b border-[var(--hairline)] select-none ${onDragStart ? "cursor-grab active:cursor-grabbing" : ""}`}
+      onPointerDown={(e) => {
+        if (onDragStart && !(e.target as HTMLElement).closest("button,[role=menu]")) onDragStart(e);
+      }}
+      {...(dragRegion ? { "data-tauri-drag-region": true } : {})}
+    >
+      <div role="tablist" aria-label="Ferramentas" className="flex items-center gap-0.5 min-w-0">
+        <button type="button" role="tab" aria-selected={tool === null} title="Ferramentas" aria-label="Menu de ferramentas" onClick={() => panelActions.setTool(null)} className={tabCls(tool === null)}>
+          <LayoutGrid className="w-3.5 h-3.5" strokeWidth={1.8} />
+        </button>
+        <span className="w-px h-4 bg-[var(--hairline)] mx-1 shrink-0" aria-hidden="true" />
+        {PANEL_TOOLS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={tool === t.id}
+            title={`${t.label} (${t.keys.replace(/ /g, "+")})`}
+            aria-label={t.label}
+            onClick={() => panelActions.setTool(t.id)}
+            className={tabCls(tool === t.id)}
+          >
+            <t.icon className="w-3.5 h-3.5" strokeWidth={1.8} />
+          </button>
+        ))}
+      </div>
+      <span {...(dragRegion ? { "data-tauri-drag-region": true } : {})} className="flex-1 min-w-0 px-2 text-[11.5px] text-[var(--text-muted)] truncate text-right">
+        {current?.label}
+      </span>
+      {controls ?? (
+        <>
+          <PanelLayoutMenu />
+          <button type="button" title="Minimizar" aria-label="Minimizar painel" onClick={panelActions.toggleMinimized} className={iconBtnCls}>
+            <MinimizeIcon />
+          </button>
+          <button type="button" title="Fechar (Ctrl+B)" aria-label="Fechar painel" onClick={panelActions.close} className={iconBtnCls}>
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </>
+      )}
+    </div>
+  );
+};
+
+export const PanelBody: React.FC = () => {
+  const tool = useWorkspace((s) => s.panel.tool);
+  return (
+    <div className="flex-1 min-h-0" role="tabpanel">
+      {tool ? <ToolBody tool={tool} /> : <WorkspaceLauncher />}
+    </div>
+  );
+};
+
+/** Painel minimizado: faixa de ícones na mesma borda. Um clique restaura (já na ferramenta). */
+const PanelRail: React.FC<{ dock: PanelDock; float: PanelRect | null }> = ({ dock, float }) => {
+  const tool = useWorkspace((s) => s.panel.tool);
+  const horizontal = dock === "bottom" || dock === "float";
+  const restore = (t?: PanelTool) => {
+    if (t) panelActions.setTool(t);
+    panelActions.toggleMinimized();
+  };
+  const box =
+    dock === "right"
+      ? "h-full w-11 border-l flex-col py-1.5"
+      : dock === "left"
+        ? "h-full w-11 border-r flex-col py-1.5"
+        : dock === "bottom"
+          ? "w-full h-10 border-t px-1.5"
+          : "absolute z-40 h-10 px-1.5 rounded-[10px] border shadow-[0_16px_40px_-12px_rgba(0,0,0,0.9)]";
+  return (
+    <div
+      role="toolbar"
+      aria-label="Workspace minimizado"
+      aria-orientation={horizontal ? "horizontal" : "vertical"}
+      style={dock === "float" && float ? { left: `clamp(0px, ${float.x}px, calc(100% - 260px))`, top: `clamp(0px, ${float.y}px, calc(100% - 40px))` } : undefined}
+      className={`shrink-0 flex items-center gap-1 bg-[#0f0f10] border-[var(--hairline)] animate-fade-in ${box}`}
+    >
+      <button type="button" title="Restaurar painel" aria-label="Restaurar painel" onClick={() => restore()} className={iconBtnCls}>
+        <DockIcon dock={dock} className="w-3.5 h-3.5" />
+      </button>
+      <span className={horizontal ? "w-px h-4 bg-[var(--hairline)] mx-0.5" : "h-px w-4 bg-[var(--hairline)] my-0.5"} aria-hidden="true" />
+      {PANEL_TOOLS.map((t) => (
+        <button key={t.id} type="button" title={t.label} aria-label={t.label} onClick={() => restore(t.id)} className={tabCls(tool === t.id)}>
+          <t.icon className="w-3.5 h-3.5" strokeWidth={1.8} />
+        </button>
+      ))}
+      <span className="flex-1" />
+      <button type="button" title="Fechar (Ctrl+B)" aria-label="Fechar painel" onClick={panelActions.close} className={iconBtnCls}>
+        <X className="w-3.5 h-3.5" />
+      </button>
+    </div>
+  );
+};
+
+/* ───────────────────────── painel ───────────────────────── */
+
+const FLOAT_DEFAULT = { width: 460, height: 560 };
+
 /**
- * Painel direito do workspace, nos dois modos. Fica fechado no Chat até o usuário pedir;
- * no Work abre sozinho em eventos relevantes (ver usePanelAutoOpen). Abaixo de 1280px vira
- * gaveta sobreposta.
+ * Painel de workspace nos dois modos. Fica fechado no Chat até o usuário pedir; no Work abre
+ * sozinho em eventos relevantes (ver usePanelAutoOpen). Posições: direita/esquerda (divide o
+ * espaço com a conversa, que nunca fica com menos de 380px; abaixo de 768px vira gaveta),
+ * embaixo, flutuante, expandido (ocupa a área toda), minimizado (faixa de ícones) ou numa
+ * janela própria (services/panelWindow).
  */
 export const WorkspaceDrawer: React.FC = () => {
   const open = useWorkspace(selectPanelOpen);
-  const tool = useWorkspace((s) => s.panel.tool);
-  const width = useWorkspace((s) => s.panel.width);
-  const [liveWidth, setLiveWidth] = useState<number | null>(null);
+  const { dock, width, height, float, expanded, minimized, detached } = useWorkspace(
+    (s) => ({
+      dock: s.panel.dock,
+      width: s.panel.width,
+      height: s.panel.height,
+      float: s.panel.float,
+      expanded: s.panel.expanded,
+      minimized: s.panel.minimized,
+      detached: s.panel.detached,
+    })
+  );
+  const [live, setLive] = useState<number | null>(null);
+  const [liveFloat, setLiveFloat] = useState<PanelRect | null>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
 
-  if (!open) return null;
-  const w = liveWidth ?? width;
-  const current = PANEL_TOOLS.find((t) => t.id === tool);
+  // Primeira vez flutuante: canto superior direito da área da conversa.
+  useLayoutEffect(() => {
+    if (!open || detached || dock !== "float" || float) return;
+    const parent = boxRef.current?.parentElement;
+    if (!parent) return;
+    const r = parent.getBoundingClientRect();
+    panelActions.setFloat({
+      x: Math.max(0, r.width - FLOAT_DEFAULT.width - 16),
+      y: 16,
+      width: Math.min(FLOAT_DEFAULT.width, r.width - 32),
+      height: Math.min(FLOAT_DEFAULT.height, r.height - 32),
+    });
+  }, [open, detached, dock, float]);
 
+  if (!open || detached) return null;
+  if (minimized) return <PanelRail dock={dock} float={float} />;
+
+  const content = (
+    <aside aria-label="Workspace" className="h-full flex flex-col text-[var(--text-primary)]">
+      <PanelHeader onDragStart={dock === "float" && !expanded ? (e) => startFloatDrag(e, "move") : undefined} />
+      <PanelBody />
+    </aside>
+  );
+
+  /** Arrastar o flutuante (pelo cabeçalho) ou redimensionar (pelo canto). */
+  function startFloatDrag(e: React.PointerEvent, kind: "move" | "resize") {
+    const parent = boxRef.current?.parentElement;
+    if (!parent || !float) return;
+    e.preventDefault();
+    const bounds = parent.getBoundingClientRect();
+    const origin = { x: e.clientX, y: e.clientY, rect: { ...float } };
+    let latest = origin.rect;
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - origin.x;
+      const dy = ev.clientY - origin.y;
+      latest =
+        kind === "move"
+          ? {
+              ...origin.rect,
+              x: Math.min(Math.max(0, origin.rect.x + dx), bounds.width - origin.rect.width),
+              y: Math.min(Math.max(0, origin.rect.y + dy), bounds.height - 40),
+            }
+          : {
+              ...origin.rect,
+              width: Math.min(Math.max(PANEL_MIN_WIDTH, origin.rect.width + dx), bounds.width - origin.rect.x),
+              height: Math.min(Math.max(PANEL_MIN_HEIGHT, origin.rect.height + dy), bounds.height - origin.rect.y),
+            };
+      setLiveFloat(latest);
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      panelActions.setFloat(latest);
+      setLiveFloat(null);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  }
+
+  if (expanded) {
+    return (
+      <div ref={boxRef} className="flex-1 min-w-0 min-h-0 h-full bg-[#0f0f10] animate-fade-in">
+        {content}
+      </div>
+    );
+  }
+
+  if (dock === "bottom") {
+    const h = live ?? height;
+    return (
+      <div
+        ref={boxRef}
+        style={{ "--panel-h": `${h}px` } as React.CSSProperties}
+        className="relative shrink-0 w-full h-[min(var(--panel-h),calc(100%_-_160px))] border-t border-[var(--hairline)] bg-[#0f0f10] animate-fade-in"
+      >
+        <ResizeHandle
+          edge="top"
+          value={h}
+          min={PANEL_MIN_HEIGHT}
+          max={() => Math.round(window.innerHeight * 0.75)}
+          onLive={setLive}
+          onCommit={panelActions.setHeight}
+          onReset={() => panelActions.setHeight(PANEL_DEFAULT_HEIGHT)}
+        />
+        {content}
+      </div>
+    );
+  }
+
+  if (dock === "float") {
+    const r = liveFloat ?? float;
+    if (!r) return <div ref={boxRef} className="hidden" />;
+    return (
+      <div
+        ref={boxRef}
+        style={{
+          left: `clamp(0px, ${r.x}px, calc(100% - ${Math.min(r.width, 320)}px))`,
+          top: `clamp(0px, ${r.y}px, calc(100% - 40px))`,
+          width: `min(${r.width}px, calc(100% - 16px))`,
+          height: `min(${r.height}px, calc(100% - 16px))`,
+        }}
+        className="absolute z-40 rounded-[10px] border border-[var(--hairline-strong)] bg-[#0f0f10] overflow-hidden shadow-[0_24px_60px_-16px_rgba(0,0,0,0.9)] animate-fade-in"
+      >
+        {content}
+        <div
+          role="separator"
+          aria-label="Redimensionar painel"
+          onPointerDown={(e) => startFloatDrag(e, "resize")}
+          className="absolute right-0 bottom-0 w-3.5 h-3.5 cursor-nwse-resize z-10"
+        >
+          <svg viewBox="0 0 14 14" className="w-3.5 h-3.5 text-[var(--text-dim)]" aria-hidden="true">
+            <path d="M12 6 6 12M12 10l-2 2" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+          </svg>
+        </div>
+      </div>
+    );
+  }
+
+  // Direita ou esquerda: divide o espaço; abaixo de 768px vira gaveta sobreposta.
+  const w = live ?? width;
+  const left = dock === "left";
   return (
     <div
-      style={{ width: `min(${w}px, 92%)` }}
-      className="shrink-0 h-full border-l border-[var(--hairline)] bg-[#0f0f10] absolute right-0 top-0 bottom-0 z-40 shadow-[-24px_0_48px_-24px_rgba(0,0,0,0.85)] xl:relative xl:z-auto xl:shadow-none animate-fade-in"
+      ref={boxRef}
+      style={{ "--panel-w": `${w}px` } as React.CSSProperties}
+      className={`shrink-0 h-full bg-[#0f0f10] absolute top-0 bottom-0 z-40 w-[min(var(--panel-w),92%)] md:relative md:z-auto md:shadow-none md:w-[min(var(--panel-w),max(320px,calc(100%_-_380px)))] animate-fade-in ${
+        left
+          ? "left-0 border-r border-[var(--hairline)] shadow-[24px_0_48px_-24px_rgba(0,0,0,0.85)]"
+          : "right-0 border-l border-[var(--hairline)] shadow-[-24px_0_48px_-24px_rgba(0,0,0,0.85)]"
+      }`}
     >
-      <ResizeHandle width={w} onLive={setLiveWidth} />
-      <aside aria-label="Workspace" className="h-full flex flex-col text-[var(--text-primary)]">
-        <div className="h-10 shrink-0 flex items-center gap-0.5 px-1.5 border-b border-[var(--hairline)]" role="tablist" aria-label="Ferramentas">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tool === null}
-            title="Ferramentas"
-            aria-label="Menu de ferramentas"
-            onClick={() => panelActions.setTool(null)}
-            className={`w-7 h-7 flex items-center justify-center rounded-[6px] cursor-pointer ${
-              tool === null ? "bg-white/[0.08] text-white" : "text-[var(--text-muted)] hover:text-white hover:bg-white/[0.05]"
-            }`}
-          >
-            <LayoutGrid className="w-3.5 h-3.5" strokeWidth={1.8} />
-          </button>
-          <span className="w-px h-4 bg-[var(--hairline)] mx-1" aria-hidden="true" />
-          {PANEL_TOOLS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={tool === t.id}
-              title={`${t.label} (${t.keys.replace(/ /g, "+")})`}
-              aria-label={t.label}
-              onClick={() => panelActions.setTool(t.id)}
-              className={`w-7 h-7 flex items-center justify-center rounded-[6px] cursor-pointer ${
-                tool === t.id ? "bg-white/[0.08] text-white" : "text-[var(--text-muted)] hover:text-white hover:bg-white/[0.05]"
-              }`}
-            >
-              <t.icon className="w-3.5 h-3.5" strokeWidth={1.8} />
-            </button>
-          ))}
-          <span className="flex-1 px-2 text-[11.5px] text-[var(--text-muted)] truncate text-right">{current?.label}</span>
-          <button
-            type="button"
-            title="Fechar (Ctrl+B)"
-            aria-label="Fechar painel"
-            onClick={panelActions.close}
-            className="w-7 h-7 flex items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:text-white hover:bg-white/[0.05] cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-        <div className="flex-1 min-h-0" role="tabpanel">
-          {tool ? <ToolBody tool={tool} /> : <WorkspaceLauncher />}
-        </div>
-      </aside>
+      <ResizeHandle
+        edge={left ? "right" : "left"}
+        value={w}
+        min={PANEL_MIN_WIDTH}
+        max={() => Math.round(window.innerWidth * 0.6)}
+        onLive={setLive}
+        onCommit={panelActions.setWidth}
+        onReset={() => panelActions.setWidth(PANEL_DEFAULT_WIDTH)}
+      />
+      {content}
     </div>
   );
 };

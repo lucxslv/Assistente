@@ -3,6 +3,7 @@ import { Check, type LucideIcon } from "lucide-react";
 import { workspace, workspaceStore } from "../../state/workspaceStore";
 import { toast } from "../../services/toast";
 import { FOCUS_COMPOSER_EVENT } from "../shared/Composer";
+import { isPanelWindow, sendDraftToMain } from "../../services/panelWindow";
 
 /** Peças comuns dos painéis do workspace. */
 
@@ -30,6 +31,8 @@ export const relativeTo = (root: string | null, path: string) => {
 
 /** Coloca texto no campo de mensagem (sem enviar) e foca. O usuário revisa e envia. */
 export function draftPrompt(text: string, mode: "replace" | "append" = "replace") {
+  // Painel em janela própria: o campo de mensagem está na janela principal.
+  if (isPanelWindow()) return sendDraftToMain(text, mode);
   const cur = workspaceStore.get().draft;
   workspace.setDraft(mode === "append" && cur.trim() ? `${cur.replace(/\s+$/, "")} ${text}` : text);
   window.dispatchEvent(new Event(FOCUS_COMPOSER_EVENT));

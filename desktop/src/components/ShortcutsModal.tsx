@@ -67,6 +67,11 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ isOpen, onClose 
       category: "navigation",
     },
     {
+      keys: ["Ctrl", "Shift", "\\"],
+      description: "Expandir o painel de workspace ou voltar à posição anterior",
+      category: "navigation",
+    },
+    {
       keys: ["Ctrl", "Shift", "D"],
       description: "Workspace: alterações (diffs)",
       category: "navigation",
