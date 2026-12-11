@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Check,
   ChevronRight,
@@ -18,6 +18,7 @@ import { ToolCallInfo } from "../../../types";
 import { classifyTool, editPayload, ToolKind, toolResultText } from "../../shared/toolInfo";
 import { DiffBlock, looksLikeUnifiedDiff } from "./DiffBlock";
 import { CommandLogBlock } from "./CommandLogBlock";
+import { FOCUS_STEP_EVENT } from "./sessionContext";
 
 const KIND_ICON: Record<ToolKind, typeof Wrench> = {
   command: SquareTerminal,
@@ -37,7 +38,7 @@ const formatMs = (ms?: number) => (ms === undefined ? "" : ms >= 1000 ? `${(ms /
  * que abre para mostrar diff, terminal ou resultado. Abre sozinho quando precisa de
  * atenção (aprovação ou erro).
  */
-export const ToolCallBlock: React.FC<{ tool: ToolCallInfo; isLast?: boolean }> = ({ tool, isLast }) => {
+export const ToolCallBlock: React.FC<{ tool: ToolCallInfo; isLast?: boolean; anchor?: string }> = ({ tool, isLast, anchor }) => {
   const info = classifyTool(tool);
   const pending = tool.permission?.state === "pending";
   const denied = tool.permission?.state === "denied";
@@ -50,6 +51,22 @@ export const ToolCallBlock: React.FC<{ tool: ToolCallInfo; isLast?: boolean }> =
     if (needsAttention) setOpen(true);
   }, [needsAttention]);
 
+  // Painel da sessão pede para mostrar este passo: abre, rola até ele e destaca.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [flash, setFlash] = useState(false);
+  useEffect(() => {
+    if (!anchor) return;
+    const onFocus = (e: Event) => {
+      if ((e as CustomEvent<string>).detail !== anchor) return;
+      setOpen(true);
+      setFlash(true);
+      requestAnimationFrame(() => rootRef.current?.scrollIntoView({ block: "center", behavior: "smooth" }));
+      window.setTimeout(() => setFlash(false), 1400);
+    };
+    window.addEventListener(FOCUS_STEP_EVENT, onFocus);
+    return () => window.removeEventListener(FOCUS_STEP_EVENT, onFocus);
+  }, [anchor]);
+
   const Icon = KIND_ICON[info.kind];
   const result = toolResultText(tool);
   const edit = info.kind === "edit" || info.kind === "write" ? editPayload(tool) : null;
@@ -57,7 +74,7 @@ export const ToolCallBlock: React.FC<{ tool: ToolCallInfo; isLast?: boolean }> =
   const stateLabel = pending ? "aprovação" : running ? "executando" : denied ? "negado" : failed ? "falhou" : "concluído";
 
   return (
-    <div className="relative pl-6">
+    <div ref={rootRef} id={anchor} className="relative pl-6 scroll-mt-24">
       {/* Linha do tempo */}
       <span aria-hidden="true" className={`absolute left-[9px] top-6 w-px bg-[var(--hairline)] ${isLast ? "h-0" : "bottom-[-6px]"}`} />
       <span
@@ -85,8 +102,14 @@ export const ToolCallBlock: React.FC<{ tool: ToolCallInfo; isLast?: boolean }> =
 
       <div
         className={`rounded-[10px] border transition-colors ${
-          pending ? "border-amber-300/25 bg-amber-300/[0.03]" : open ? "border-[var(--hairline)] bg-white/[0.015]" : "border-transparent"
-        }`}
+          flash
+            ? "border-white/25 bg-white/[0.05]"
+            : pending
+            ? "border-amber-300/25 bg-amber-300/[0.03]"
+            : open
+            ? "border-[var(--hairline)] bg-white/[0.015]"
+            : "border-transparent"
+        } duration-500`}
       >
         <button
           type="button"

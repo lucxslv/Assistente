@@ -1,13 +1,15 @@
 import React, { useMemo } from "react";
 
-type Line = { kind: "add" | "del" | "ctx" | "hunk"; text: string };
+export type DiffLine = { kind: "add" | "del" | "ctx" | "hunk"; text: string };
+type Line = DiffLine;
 
 const MAX_LCS = 400;
 
 /** Diff de linhas por LCS (entradas pequenas); acima do limite mostra removido + adicionado. */
 function diffLines(before: string, after: string): Line[] {
-  const a = before.split("\n");
-  const b = after.split("\n");
+  // Texto vazio é "nenhuma linha" (arquivo novo ou apagado), não uma linha vazia.
+  const a = before === "" ? [] : before.split("\n");
+  const b = after === "" ? [] : after.split("\n");
   if (a.length > MAX_LCS || b.length > MAX_LCS) {
     return [...a.map((t) => ({ kind: "del" as const, text: t })), ...b.map((t) => ({ kind: "add" as const, text: t }))];
   }
@@ -41,6 +43,30 @@ function parseUnified(patch: string): Line[] {
   });
 }
 
+/** Linhas do diff de uma mudança (patch pronto ou antes/depois). */
+export function computeDiff(change: { before?: string; after?: string; patch?: string }): DiffLine[] {
+  return change.patch ? parseUnified(change.patch) : diffLines(change.before ?? "", change.after ?? "");
+}
+
+/** Linhas adicionadas e removidas. */
+export function diffStats(lines: DiffLine[]) {
+  let add = 0;
+  let del = 0;
+  for (const l of lines) {
+    if (l.kind === "add") add++;
+    else if (l.kind === "del") del++;
+  }
+  return { add, del };
+}
+
+/** Diff unificado em texto, para copiar. */
+export function toUnifiedText(path: string, lines: DiffLine[]) {
+  const body = lines
+    .map((l) => (l.kind === "hunk" ? l.text : `${l.kind === "add" ? "+" : l.kind === "del" ? "-" : " "}${l.text}`))
+    .join("\n");
+  return `--- a/${path}\n+++ b/${path}\n${body}`;
+}
+
 export const looksLikeUnifiedDiff = (s: unknown): s is string =>
   typeof s === "string" && /^(---|\+\+\+|@@)/m.test(s) && /^[+-]/m.test(s);
 
@@ -55,36 +81,32 @@ const STYLE: Record<Line["kind"], { row: string; sign: string }> = {
  * Mudança de arquivo no estilo de revisão de código: linhas removidas/adicionadas,
  * contexto recolhido em diffs grandes.
  */
-export const DiffBlock: React.FC<{ path?: string; before?: string; after?: string; patch?: string }> = ({
-  path,
-  before,
-  after,
-  patch,
-}) => {
-  const lines = useMemo(() => {
-    if (patch) return parseUnified(patch);
-    return diffLines(before ?? "", after ?? "");
-  }, [before, after, patch]);
-
-  const stats = useMemo(
-    () => ({
-      add: lines.filter((l) => l.kind === "add").length,
-      del: lines.filter((l) => l.kind === "del").length,
-    }),
-    [lines]
-  );
-
-  // Em arquivos novos/grandes, limita o que aparece (o painel lateral mostra o resto)
-  const visible = lines.length > 220 ? lines.slice(0, 220) : lines;
+export const DiffBlock: React.FC<{
+  path?: string;
+  before?: string;
+  after?: string;
+  patch?: string;
+  /** Máximo de linhas exibidas; o resto pode ser copiado pelo painel da sessão. */
+  limit?: number;
+  /** Esconde o cabeçalho (quando quem usa já mostra caminho e contagem). */
+  bare?: boolean;
+  /** Linhas já calculadas (o painel da sessão junta várias edições do mesmo arquivo). */
+  lines?: DiffLine[];
+}> = ({ path, before, after, patch, limit = 220, bare, lines: given }) => {
+  const lines = useMemo(() => given ?? computeDiff({ before, after, patch }), [given, before, after, patch]);
+  const stats = useMemo(() => diffStats(lines), [lines]);
+  const visible = lines.length > limit ? lines.slice(0, limit) : lines;
 
   return (
     <div className="rounded-[8px] border border-[var(--hairline)] overflow-hidden bg-[var(--ink-0)]">
+      {!bare && (
       <div className="flex items-center gap-2 px-2.5 h-7 border-b border-[var(--hairline)] bg-white/[0.02]">
         <span className="font-mono text-[11px] text-[var(--text-secondary)] truncate">{path || "alteração"}</span>
         <span className="flex-1" />
         <span className="font-mono text-[10.5px] text-emerald-300/90 tabular-nums">+{stats.add}</span>
         <span className="font-mono text-[10.5px] text-rose-300/90 tabular-nums">−{stats.del}</span>
       </div>
+      )}
       <div className="max-h-[320px] overflow-auto font-mono text-[11px] leading-[1.55]">
         <table className="w-full border-collapse">
           <tbody>
@@ -98,7 +120,7 @@ export const DiffBlock: React.FC<{ path?: string; before?: string; after?: strin
         </table>
         {visible.length < lines.length && (
           <div className="px-3 py-1.5 label-mono text-[var(--text-dim)] border-t border-[var(--hairline)]">
-            +{lines.length - visible.length} linhas · veja no painel de revisão
+            +{lines.length - visible.length} linhas · copie o diff completo no painel da sessão
           </div>
         )}
       </div>

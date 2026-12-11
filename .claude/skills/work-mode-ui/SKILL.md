@@ -40,6 +40,7 @@ description: Padrões da interface do modo Work (estilo Claude Code) no desktop 
 
 ## Contexto
 
-- Painel lateral (`AgentSidePanel`, Ctrl+B): arquivos, terminal, revisão de mudanças da sessão.
-- `TaskProgress`: plano da sessão (tarefas e progresso), recolhido por padrão.
+- Painel da sessão (`SessionPanel`, Ctrl+B): números da sessão, aviso de aprovação pendente e abas Atividade (passos por pedido, clique leva ao passo na conversa), Alterações (arquivos com diff, copiar, mostrar na pasta, pedir ajuste/desfazer), Terminal (comandos e saída) e Contexto (lidos, pastas, buscas, anexos; citar no pedido).
+- Os dados vêm de `deriveSessionContext(messages)` (`sessionContext.ts`), não do runtime local. Para levar a um passo, use `focusStep(anchor)`; cada `ToolCallBlock` tem `id = stepAnchor(messageId, i)`.
+- Ações do painel que pedem trabalho ao Charlie (“Desfazer”, “Executar de novo”, sugestões) só preenchem o rascunho e focam o campo; o usuário envia.
 - A sessão do agente é ligada à conversa por `threadId`; ao abrir outra conversa Work, mostre a sessão dela do histórico sem interromper a que está rodando.

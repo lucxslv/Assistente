@@ -1,15 +1,13 @@
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import { FolderSearch, Gauge, HardDrive, FileCode2, ArrowRight, ShieldCheck } from "lucide-react";
 import { useWorkspace, workspace } from "../../../state/workspaceStore";
-import { appActions, useApp } from "../../../state/appStore";
-import { agentRuntimeStore, selectSessionForThread, useAgent } from "../../../services/agentRuntimeStore";
+import { useApp } from "../../../state/appStore";
 import { Composer } from "../../shared/Composer";
 import { useStickToBottom } from "../../shared/useStickToBottom";
 import { JumpToLatest, ThreadSkeleton, UserBubble, isTransientNotice, useCopy } from "../../shared/MessageParts";
-import { AgentSidePanel } from "../../workspace/AgentSidePanel";
 import { WorkTurn } from "./WorkTurn";
 import { ApprovalBar } from "./ApprovalBar";
-import { TaskProgress } from "./TaskProgress";
+import { SessionPanel } from "./SessionPanel";
 
 const WORK_SUGGESTIONS = [
   { icon: FolderSearch, label: "Organizar Downloads", hint: "arquivos e pastas", prompt: "Organize a minha pasta Downloads por tipo de arquivo e me mostre o que mudou." },
@@ -63,26 +61,14 @@ const WorkEmptyState: React.FC<{ composer: React.ReactNode; disabled: boolean }>
   </section>
 );
 
-/** Painel de contexto (arquivos, terminal, revisão de mudanças) da sessão Work aberta. */
+/** Painel da sessão aberta. Estreito: gaveta sobreposta; a partir de 1280px: coluna fixa. */
 const ContextPanel: React.FC = () => {
-  const threadId = useWorkspace((s) => s.activeThreadId);
-  const session = useAgent((a) => selectSessionForThread(a, threadId));
-  const pending = useAgent((a) => (a.session && a.session.id === session?.id ? a.pendingPermissions : []));
   const [wide, setWide] = useState(false);
   return (
     <div
-      className={`${wide ? "w-[min(580px,90%)] xl:w-[680px]" : "w-[min(360px,90%)] xl:w-[400px]"} h-full shrink-0 border-l border-[var(--hairline)] bg-[var(--ink-2)] transition-[width] duration-200 absolute right-0 top-0 bottom-0 z-40 shadow-[-24px_0_48px_-24px_rgba(0,0,0,0.8)] xl:static xl:z-auto xl:shadow-none`}
+      className={`${wide ? "w-[min(560px,92%)] xl:w-[600px]" : "w-[min(380px,92%)] xl:w-[400px]"} h-full shrink-0 border-l border-[var(--hairline)] transition-[width] duration-200 absolute right-0 top-0 bottom-0 z-40 shadow-[-24px_0_48px_-24px_rgba(0,0,0,0.8)] xl:static xl:z-auto xl:shadow-none`}
     >
-      <AgentSidePanel
-        session={session}
-        pendingPermissions={pending}
-        onResolvePermission={(id, decision) => agentRuntimeStore.resolvePermission(id, decision)}
-        onReviewChange={(id, decision) => agentRuntimeStore.resolveChangeReview(id, decision)}
-        onRetryTask={(id) => agentRuntimeStore.retryTask(id)}
-        onClose={appActions.toggleWorkPanel}
-        onToggleWidth={() => setWide((v) => !v)}
-        isWide={wide}
-      />
+      <SessionPanel wide={wide} onToggleWide={() => setWide((v) => !v)} />
     </div>
   );
 };
@@ -152,7 +138,6 @@ export const WorkView: React.FC = () => {
               className="flex-1 overflow-y-auto scroll-stable"
             >
               <div className="max-w-[820px] mx-auto w-full px-8 pt-6 pb-6">
-                <TaskProgress />
                 {isLoadingThread ? (
                   <ThreadSkeleton />
                 ) : (

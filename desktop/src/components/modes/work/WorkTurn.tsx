@@ -6,6 +6,7 @@ import { WidgetRegistry } from "../../widgets/WidgetRegistry";
 import { RichContentRenderer } from "../../../../../shared/src/rich-content/RichContentRenderer";
 import { AssistantLabel, Caret, CopyButton, StreamingDots, actionBtn } from "../../shared/MessageParts";
 import { ToolCallBlock } from "./ToolCallBlock";
+import { stepAnchor } from "./sessionContext";
 
 /**
  * Uma resposta no modo Work: raciocínio (recolhível), passos de execução em linha
@@ -43,7 +44,7 @@ export const WorkTurn: React.FC<{
           <ol className="space-y-1.5" aria-label="Passos de execução">
             {tools.map((t, i) => (
               <li key={t.call_id || i}>
-                <ToolCallBlock tool={t} isLast={i === stepCount - 1 && !(m.streaming && streamStatus)} />
+                <ToolCallBlock tool={t} anchor={stepAnchor(m.id, i)} isLast={i === stepCount - 1 && !(m.streaming && streamStatus)} />
               </li>
             ))}
           </ol>

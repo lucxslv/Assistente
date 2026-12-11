@@ -28,7 +28,7 @@ npx --prefix desktop tsc --noEmit -p desktop
 A área principal tem dois modos que compartilham conversas, histórico e pipeline de envio:
 
 - **Chat** (`components/modes/chat/`): conversa direta, Markdown e ações rápidas na bolha. Ferramentas aparecem só como uma linha compacta.
-- **Work** (`components/modes/work/`): execução autônoma. Passos em linha do tempo (`ToolCallBlock`), diffs (`DiffBlock`), terminal (`CommandLogBlock`), barra de aprovação (`ApprovalBar`), plano (`TaskProgress`) e painel de contexto (`workspace/AgentSidePanel`).
+- **Work** (`components/modes/work/`): execução autônoma. Passos em linha do tempo (`ToolCallBlock`), diffs (`DiffBlock`), terminal (`CommandLogBlock`), barra de aprovação (`ApprovalBar`) e painel da sessão (`SessionPanel`, Ctrl+B). O painel é derivado só das mensagens da conversa (`sessionContext.ts`, função pura); suas ações preenchem o campo de mensagem para o usuário revisar, nunca executam sozinhas.
 
 O nome oficial é **Chat** e **Work** em rótulos, estados e tipos (`Mode = "chat" | "work"`). Não use "agente" na interface.
 
