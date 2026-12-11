@@ -102,24 +102,42 @@ export async function getRunningProcesses(): Promise<LocalProcessInfo[]> {
   }
 }
 
-// Mesmo formato e limites do motor Python (tools/file_explorer.py::read_file).
-const READ_FILE_MAX_BYTES = 5 * 1024 * 1024;
+// Mesmo formato e limite de saída do motor Python (tools/file_explorer.py::read_file).
 const READ_FILE_MAX_CHARS = 15000;
 
+interface FileLines {
+  name: string;
+  start: number;
+  end: number;
+  total: number;
+  stopped_early: boolean;
+  content: string;
+}
+
+/**
+ * O Rust lê só o intervalo pedido, percorrendo o arquivo linha a linha; o limite de
+ * saída vale depois. (Antes lia os primeiros 5 MiB e contava linhas só neles: um
+ * intervalo além disso voltava vazio.)
+ */
 async function readFileLines(path: string, startLine?: unknown, endLine?: unknown): Promise<string> {
-  const text = await readLocalFile(path, READ_FILE_MAX_BYTES);
-  if (!text) return "O arquivo está vazio.";
-  // Mantém as quebras de linha de cada linha (como readlines() no Python).
-  const lines = text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
-  const start = Math.max(1, Number(startLine) || 1);
-  const requestedEnd = endLine !== undefined && endLine !== null ? Number(endLine) : NaN;
-  const end = Number.isFinite(requestedEnd) ? Math.min(lines.length, requestedEnd) : lines.length;
-  let content = lines.slice(start - 1, end).join("");
+  const toLine = (value: unknown) => {
+    const n = Number(value);
+    return value !== undefined && value !== null && Number.isFinite(n) && n >= 1 ? Math.floor(n) : null;
+  };
+  const result = await invoke<FileLines>("read_local_file_lines", {
+    path,
+    startLine: toLine(startLine),
+    endLine: toLine(endLine),
+  });
+  if (result.total === 0) return "O arquivo está vazio.";
+  if (result.start > result.total && !result.stopped_early) {
+    return `Erro: o arquivo '${result.name}' tem ${result.total} linhas; não existe a linha ${result.start}.`;
+  }
+  let content = result.content;
   if (content.length > READ_FILE_MAX_CHARS) {
     content = `${content.slice(0, READ_FILE_MAX_CHARS)}\n\n[...CONTEÚDO TRUNCADO POR SEGURANÇA. O ARQUIVO É MUITO GRANDE...]`;
   }
-  const fileName = path.split(/[\\/]/).pop() || path;
-  return `--- Arquivo: ${fileName} (Linhas ${start} até ${end}) ---\n\n${content}`;
+  return `--- Arquivo: ${result.name} (Linhas ${result.start} até ${result.end}) ---\n\n${content}`;
 }
 
 export async function executeDeviceTool(name: string, args: Record<string, any>): Promise<string> {

@@ -25,6 +25,11 @@ const mockedInvoke = vi.mocked(invoke);
 
 const OK_COMMAND = { stdout: "ok", stderr: "", exit_code: 0, success: true, execution_time_ms: 3 };
 
+/** Resultado do comando Rust read_local_file_lines. */
+function lines(name: string, start: number, end: number, total: number, content: string, stopped_early = false) {
+  return { name, start, end, total, stopped_early, content };
+}
+
 /** Respostas plausíveis dos comandos Rust. */
 function rustDefaults(command: string): unknown {
   switch (command) {
@@ -35,6 +40,8 @@ function rustDefaults(command: string): unknown {
       ];
     case "read_local_file":
       return "linha 1\nlinha 2";
+    case "read_local_file_lines":
+      return lines("arquivo.txt", 1, 2, 2, "linha 1\nlinha 2");
     case "execute_system_command":
       return OK_COMMAND;
     case "take_screenshot":
@@ -82,7 +89,9 @@ describe("mapeamento para os comandos Rust", () => {
   it.each([
     ["create_folder", { path: "Documentos/x" }, "create_local_directory", { path: "Documentos/x" }],
     ["write_file", { path: "a.txt", content: "oi" }, "write_local_file", { path: "a.txt", content: "oi" }],
-    ["read_file", { path: "a.txt" }, "read_local_file", { path: "a.txt", maxBytes: 5 * 1024 * 1024 }],
+    ["read_file", { path: "a.txt" }, "read_local_file_lines", { path: "a.txt", startLine: null, endLine: null }],
+    ["read_file", { path: "a.txt", start_line: 120000, end_line: "120010" }, "read_local_file_lines",
+      { path: "a.txt", startLine: 120000, endLine: 120010 }],
     ["list_directory", { path: "Downloads" }, "list_local_directory", { path: "Downloads" }],
     ["execute_command", { command: "dir" }, "execute_system_command", { command: "dir", cwd: null, timeoutSecs: null }],
     ["run_command", { command: "dir", cwd: "C:/dev" }, "execute_system_command", { command: "dir", cwd: "C:/dev", timeoutSecs: null }],
@@ -124,20 +133,33 @@ describe("mapeamento para os comandos Rust", () => {
   });
 
   it("read_file devolve só as linhas pedidas, no formato do Python", async () => {
-    mockedInvoke.mockResolvedValueOnce("um\ndois\ntrês\nquatro\n");
+    mockedInvoke.mockResolvedValueOnce(lines("notas.txt", 2, 3, 3, "dois\ntrês\n", true));
     const out = await executeDeviceTool("read_file", { path: "C:/x/notas.txt", start_line: 2, end_line: 3 });
     expect(out).toBe("--- Arquivo: notas.txt (Linhas 2 até 3) ---\n\ndois\ntrês\n");
   });
 
+  it("read_file pega linhas do fim de um arquivo grande (revisão do PR #16)", async () => {
+    mockedInvoke.mockResolvedValueOnce(lines("log.txt", 149998, 150000, 150000, "a\nb\nc\n"));
+    const out = await executeDeviceTool("read_file", { path: "log.txt", start_line: 149998, end_line: 150000 });
+    expect(out).toBe("--- Arquivo: log.txt (Linhas 149998 até 150000) ---\n\na\nb\nc\n");
+  });
+
+  it("read_file avisa quando a linha pedida não existe", async () => {
+    mockedInvoke.mockResolvedValueOnce(lines("curto.txt", 50, 3, 3, ""));
+    const out = await executeDeviceTool("read_file", { path: "curto.txt", start_line: 50 });
+    expect(out).toBe("Erro: o arquivo 'curto.txt' tem 3 linhas; não existe a linha 50.");
+    expect(isDeviceToolError(out)).toBe(true);
+  });
+
   it("read_file sem intervalo lê tudo e avisa arquivo vazio", async () => {
-    mockedInvoke.mockResolvedValueOnce("a\nb");
+    mockedInvoke.mockResolvedValueOnce(lines("x.txt", 1, 2, 2, "a\nb"));
     expect(await executeDeviceTool("read_file", { path: "x.txt" })).toBe("--- Arquivo: x.txt (Linhas 1 até 2) ---\n\na\nb");
-    mockedInvoke.mockResolvedValueOnce("");
+    mockedInvoke.mockResolvedValueOnce(lines("vazio.txt", 1, 0, 0, ""));
     expect(await executeDeviceTool("read_file", { path: "vazio.txt" })).toBe("O arquivo está vazio.");
   });
 
   it("read_file corta conteúdo muito grande como o Python", async () => {
-    mockedInvoke.mockResolvedValueOnce("x".repeat(20000));
+    mockedInvoke.mockResolvedValueOnce(lines("grande.txt", 1, 1, 1, "x".repeat(20000)));
     const out = await executeDeviceTool("read_file", { path: "grande.txt" });
     expect(out).toContain("CONTEÚDO TRUNCADO POR SEGURANÇA");
     expect(out.length).toBeLessThan(15200);

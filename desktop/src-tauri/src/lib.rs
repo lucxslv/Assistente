@@ -544,6 +544,75 @@ async fn execute_system_command(
     .map_err(|e| format!("Erro na tarefa de execução do comando: {}", e))?
 }
 
+/// Trecho de um arquivo de texto (read_file com start_line/end_line).
+#[derive(Debug, Serialize)]
+pub struct FileLines {
+    pub name: String,
+    /// Primeira linha devolvida (1 = primeira do arquivo).
+    pub start: usize,
+    /// Última linha devolvida (já limitada ao fim do arquivo).
+    pub end: usize,
+    /// Linhas do arquivo inteiro, ou até `end_line` quando a leitura parou antes do fim.
+    pub total: usize,
+    /// A leitura parou em `end_line` sem chegar ao fim do arquivo.
+    pub stopped_early: bool,
+    pub content: String,
+}
+
+/// Para de juntar conteúdo depois disto (o despachante corta a saída em 15 mil caracteres).
+const FILE_LINES_MAX_CONTENT_BYTES: usize = 1024 * 1024;
+
+/// Lê só as linhas pedidas, percorrendo o arquivo linha a linha: o intervalo funciona
+/// em qualquer ponto do arquivo, sem carregar tudo nem cortar o arquivo antes de contar.
+#[tauri::command]
+fn read_local_file_lines(path: String, start_line: Option<usize>, end_line: Option<usize>) -> Result<FileLines, String> {
+    use std::io::BufRead;
+
+    let target = resolve_local_user_path(&path);
+    guards::check_path(&target)?;
+    if !target.exists() {
+        return Err(format!("Arquivo não encontrado: {}", target.display()));
+    }
+    if target.is_dir() {
+        return Err(format!("O caminho especificado é um diretório: {}", target.display()));
+    }
+    let start = start_line.unwrap_or(1).max(1);
+    let file = std::fs::File::open(&target).map_err(|e| format!("Erro ao abrir arquivo: {}", e))?;
+    let mut reader = std::io::BufReader::new(file);
+
+    let mut total = 0usize;
+    let mut content = String::new();
+    let mut stopped_early = false;
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let read = reader.read_until(b'\n', &mut line).map_err(|e| format!("Erro ao ler arquivo: {}", e))?;
+        if read == 0 {
+            break;
+        }
+        total += 1;
+        if total >= start && content.len() < FILE_LINES_MAX_CONTENT_BYTES {
+            content.push_str(&String::from_utf8_lossy(&line));
+        }
+        if let Some(last) = end_line {
+            if total >= last {
+                // Para aqui: não precisa ler o resto de um arquivo grande.
+                stopped_early = reader.fill_buf().map(|b| !b.is_empty()).unwrap_or(false);
+                break;
+            }
+        }
+    }
+    let end = end_line.map_or(total, |e| e.min(total));
+    Ok(FileLines {
+        name: target.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.clone()),
+        start,
+        end,
+        total,
+        stopped_early,
+        content,
+    })
+}
+
 #[tauri::command]
 fn read_local_file(path: String, max_bytes: Option<usize>) -> Result<String, String> {
     let target = resolve_local_user_path(&path);
@@ -1003,6 +1072,7 @@ pub fn run() {
             set_system_volume_native,
             execute_system_command,
             read_local_file,
+            read_local_file_lines,
             list_local_directory,
             get_process_list,
             system::get_system_stats,
@@ -1240,6 +1310,53 @@ mod executor_tests {
         write_local_file(nested.clone(), "x".into()).unwrap();
         assert!(std::path::Path::new(&nested).exists());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn line_ranges_work_beyond_the_first_megabytes() {
+        // Arquivo de ~7 MB: as linhas pedidas ficam depois dos 5 MiB que o read_local_file lia.
+        let dir = scratch_dir("lines");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("log-grande.txt");
+        let mut text = String::new();
+        for i in 1..=150_000 {
+            text.push_str(&format!("linha {:06} ................................\n", i));
+        }
+        std::fs::write(&file, &text).unwrap();
+        assert!(text.len() > 5 * 1024 * 1024);
+        let path = file.to_string_lossy().to_string();
+
+        let tail = read_local_file_lines(path.clone(), Some(149_998), Some(150_000)).unwrap();
+        assert_eq!((tail.start, tail.end, tail.total), (149_998, 150_000, 150_000));
+        assert!(tail.content.starts_with("linha 149998"), "{:?}", tail.content);
+        assert_eq!(tail.content.lines().count(), 3);
+
+        let middle = read_local_file_lines(path.clone(), Some(10), Some(12)).unwrap();
+        assert_eq!(middle.content, "linha 000010 ................................\nlinha 000011 ................................\nlinha 000012 ................................\n");
+        assert!(middle.stopped_early);
+
+        let whole = read_local_file_lines(path.clone(), None, None).unwrap();
+        assert_eq!((whole.start, whole.end, whole.total), (1, 150_000, 150_000));
+        assert!(!whole.stopped_early);
+
+        let beyond = read_local_file_lines(path, Some(200_000), None).unwrap();
+        assert_eq!(beyond.total, 150_000);
+        assert!(beyond.content.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn line_ranges_keep_the_last_line_without_newline_and_refuse_protected_files() {
+        let dir = scratch_dir("lines-small");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("curto.txt");
+        std::fs::write(&file, "a\nb\nc").unwrap();
+        let out = read_local_file_lines(file.to_string_lossy().to_string(), Some(2), None).unwrap();
+        assert_eq!((out.content.as_str(), out.end, out.total), ("b\nc", 3, 3));
+        let home = std::env::var("USERPROFILE").unwrap();
+        assert!(read_local_file_lines(format!("{}\\.ssh\\id_rsa", home), None, None).is_err());
+        assert!(read_local_file_lines(dir.to_string_lossy().to_string(), None, None).unwrap_err().contains("diretório"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
