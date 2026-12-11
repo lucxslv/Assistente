@@ -1242,7 +1242,9 @@ mod executor_tests {
     fn slow_command_is_killed_at_the_timeout() {
         let started = std::time::Instant::now();
         let res = run_with_timeout(
-            powershell("Write-Output 'antes'; Start-Sleep -Seconds 30; Write-Output 'depois'"),
+            // Com a saída num pipe, o PowerShell guarda o Write-Output em buffer até o fim;
+            // o Flush garante que "antes" saiu antes de o processo ser encerrado.
+            powershell("[Console]::Out.WriteLine('antes'); [Console]::Out.Flush(); Start-Sleep -Seconds 30; Write-Output 'depois'"),
             Duration::from_secs(2),
         )
         .unwrap();
