@@ -8,7 +8,7 @@
 //! Os processos seguem rodando se o Charlie fechar; a lista é desta sessão do app.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
@@ -45,8 +45,52 @@ fn status_of(child: &mut Child) -> Option<i32> {
     child.try_wait().ok().flatten().map(|s| s.code().unwrap_or(-1))
 }
 
-fn read_log(path: &PathBuf) -> String {
-    std::fs::read(path).map(|b| String::from_utf8_lossy(&b).to_string()).unwrap_or_default()
+/// O máximo lido do fim de um log por consulta: memória fixa, mesmo com logs de GB.
+pub(crate) const TAIL_MAX_BYTES: u64 = 1024 * 1024;
+const TAIL_CHUNK_BYTES: u64 = 64 * 1024;
+
+/// Começo do log (para o caso de o processo morrer na largada), sem ler o resto.
+fn read_head(path: &Path, max_bytes: u64) -> String {
+    use std::io::Read;
+    let mut head = Vec::new();
+    if let Ok(file) = std::fs::File::open(path) {
+        let _ = file.take(max_bytes).read_to_end(&mut head);
+    }
+    String::from_utf8_lossy(&head).to_string()
+}
+
+/// Últimas `max_lines` linhas do arquivo, lendo de trás para frente em blocos de 64 KiB
+/// até cobri-las (no máximo TAIL_MAX_BYTES). Antes o log inteiro ia para a memória a
+/// cada consulta.
+pub(crate) fn tail_lines(path: &Path, max_lines: usize) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return String::new();
+    };
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut pos = len;
+    let mut buf: Vec<u8> = Vec::new();
+    let mut newlines = 0usize;
+    while pos > 0 && len - pos < TAIL_MAX_BYTES {
+        let size = TAIL_CHUNK_BYTES.min(pos).min(TAIL_MAX_BYTES - (len - pos));
+        pos -= size;
+        let mut chunk = vec![0u8; size as usize];
+        if file.seek(SeekFrom::Start(pos)).is_err() || file.read_exact(&mut chunk).is_err() {
+            break;
+        }
+        newlines += chunk.iter().filter(|&&b| b == b'\n').count();
+        chunk.extend_from_slice(&buf);
+        buf = chunk;
+        // max_lines linhas completas + o '\n' da linha anterior a elas.
+        if newlines > max_lines {
+            break;
+        }
+    }
+    let text = String::from_utf8_lossy(&buf);
+    let lines: Vec<&str> = text.lines().collect();
+    // Sem chegar ao começo do arquivo, a primeira linha do buffer pode estar cortada.
+    let lines = if pos > 0 && lines.len() > 1 { &lines[1..] } else { &lines[..] };
+    lines[lines.len().saturating_sub(max_lines)..].join("\n")
 }
 
 fn display_name(command: &str, name: Option<String>) -> String {
@@ -100,7 +144,7 @@ pub fn start(command: &str, working_dir: Option<String>, name: Option<String>) -
     // Como no Python: 300 ms para ver se o processo não morreu na largada.
     std::thread::sleep(Duration::from_millis(300));
     if let Some(code) = status_of(&mut child) {
-        let output: String = read_log(&log_path).chars().take(1000).collect();
+        let output: String = read_head(&log_path, 4096).chars().take(1000).collect();
         let message = format!("Processo encerrou imediatamente com código {}. Log:\n{}", code, output);
         return if code == 0 { Ok(message) } else { Err(format!("Erro: {}", message)) };
     }
@@ -144,10 +188,7 @@ pub fn logs(process_id: &str, max_lines: Option<usize>) -> Result<String, String
             }
         }
     };
-    let text = read_log(&log_path);
-    let lines: Vec<&str> = text.lines().collect();
-    let tail = &lines[lines.len().saturating_sub(max_lines)..];
-    Ok(format!("=== Logs de {} [{}] ===\n{}", process_id, status, tail.join("\n")))
+    Ok(format!("=== Logs de {} [{}] ===\n{}", process_id, status, tail_lines(&log_path, max_lines)))
 }
 
 pub fn list() -> String {
@@ -287,6 +328,47 @@ mod tests {
         assert!(start("   ", None, None).unwrap_err().contains("vazio"));
         let missing = start("Write-Output x", Some("C:\\charlie\\pasta\\que\\nao\\existe".into()), None).unwrap_err();
         assert!(missing.contains("não existe"), "{}", missing);
+    }
+
+    fn write_log(name: &str, content: &[u8]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("charlie-tail-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, content).unwrap();
+        path
+    }
+
+    #[test]
+    fn tail_reads_only_the_end_of_big_logs() {
+        // ~5 MB de log: o fim tem que sair certo lendo só os últimos blocos.
+        let mut log = String::new();
+        for i in 1..=120_000 {
+            log.push_str(&format!("[build] passo {:06} concluído\n", i));
+        }
+        let path = write_log("grande.log", log.as_bytes());
+        let tail = tail_lines(&path, 40);
+        let lines: Vec<&str> = tail.lines().collect();
+        assert_eq!(lines.len(), 40);
+        assert_eq!(lines[0], "[build] passo 119961 concluído");
+        assert_eq!(lines[39], "[build] passo 120000 concluído");
+        assert_eq!(tail_lines(&path, 1), "[build] passo 120000 concluído");
+    }
+
+    #[test]
+    fn tail_handles_short_empty_and_unterminated_logs() {
+        assert_eq!(tail_lines(&write_log("curto.log", b"a\nb\n"), 40), "a\nb");
+        assert_eq!(tail_lines(&write_log("sem-quebra.log", b"a\nb\nc"), 2), "b\nc");
+        assert_eq!(tail_lines(&write_log("vazio.log", b""), 40), "");
+        assert_eq!(tail_lines(&std::env::temp_dir().join("charlie-nao-existe.log"), 40), "");
+    }
+
+    #[test]
+    fn tail_memory_is_capped_for_a_giant_single_line() {
+        // Uma "linha" de 3 MB (ex.: barra de progresso sem quebra): lê no máximo 1 MiB.
+        let path = write_log("linha-gigante.log", &vec![b'x'; 3 * 1024 * 1024]);
+        let tail = tail_lines(&path, 40);
+        assert!(tail.len() as u64 <= TAIL_MAX_BYTES, "{}", tail.len());
+        assert!(!tail.is_empty());
     }
 
     #[test]
