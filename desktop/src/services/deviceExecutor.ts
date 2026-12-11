@@ -7,6 +7,7 @@ import {
   stopMusic,
   setMusicVolume,
 } from "./mediaExecutor";
+import { validateDeviceToolArgs } from "./deviceContract";
 
 export interface CommandExecutionResult {
   stdout: string;
@@ -103,6 +104,10 @@ export async function getRunningProcesses(): Promise<LocalProcessInfo[]> {
 
 export async function executeDeviceTool(name: string, args: Record<string, any>): Promise<string> {
   console.log(`[DeviceExecutor] Executando comando nativo no Windows: ${name}`, args);
+
+  // Argumentos conferidos contra o contrato único (shared/tools/device-tools.json).
+  const invalid = validateDeviceToolArgs(name, args || {});
+  if (invalid) return invalid;
 
   // Execução nativa direta no Windows usando capacidades do Tauri e Win32
   try {

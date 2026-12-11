@@ -196,11 +196,11 @@ class PermissionGate:
     """Controlador assíncrono de permissões e bloqueios para ações com risco de modificação do sistema."""
 
     # Mapeamento padrão de ferramentas para níveis de risco
+    # Ferramentas do PC: o risco vem do contrato (shared/tools/device-tools.json) e é
+    # somado no fim da classe. Aqui ficam as demais e os nomes internos do Desktop.
     TOOL_RISK_MAP = {
         # LOW: leitura, status, buscas silenciosas
-        "read_file": RiskLevel.LOW,
         "read_local_file": RiskLevel.LOW,
-        "list_directory": RiskLevel.LOW,
         "list_local_directory": RiskLevel.LOW,
         "get_process_list": RiskLevel.LOW,
         "get_weather": RiskLevel.LOW,
@@ -209,26 +209,16 @@ class PermissionGate:
         "get_system_metrics": RiskLevel.LOW,
         "get_local_ip": RiskLevel.LOW,
         "read_resource": RiskLevel.LOW,
-        "get_background_process_logs": RiskLevel.LOW,
 
         # MEDIUM: escrita de arquivos, pastas, visualização de janelas
-        "write_file": RiskLevel.MEDIUM,
         "write_local_file": RiskLevel.MEDIUM,
-        "create_folder": RiskLevel.MEDIUM,
         "create_local_directory": RiskLevel.MEDIUM,
-        "manage_application": RiskLevel.MEDIUM,
         "send_media_key": RiskLevel.MEDIUM,
-        "set_system_volume": RiskLevel.MEDIUM,
         "set_system_volume_native": RiskLevel.MEDIUM,
 
         # HIGH / CRITICAL: execução de comandos de terminal, processos em background, energia
-        "execute_command": RiskLevel.HIGH,
         "execute_system_command": RiskLevel.HIGH,
-        "run_command": RiskLevel.HIGH,
         "call_mcp_tool": RiskLevel.HIGH,
-        "start_background_process": RiskLevel.HIGH,
-        "kill_background_process": RiskLevel.HIGH,
-        "system_power_action": RiskLevel.CRITICAL,
         "system_power_action_native": RiskLevel.CRITICAL,
         "lock_workstation": RiskLevel.MEDIUM,
         "minimize_all_windows": RiskLevel.LOW,
@@ -456,6 +446,11 @@ class PermissionGate:
     def get_request(self, permission_id: str) -> Optional[PermissionRequest]:
         return self._pending.get(permission_id)
 
+
+# Risco das ferramentas do PC: vem do contrato único (plano E1).
+from tools.device_contract import device_risk_levels as _device_risk_levels  # noqa: E402
+
+PermissionGate.TOOL_RISK_MAP.update({name: RiskLevel(risk) for name, risk in _device_risk_levels().items()})
 
 # Instância global singleton do Permission Gate
 permission_gate = PermissionGate()

@@ -99,8 +99,8 @@ def test_tauri_host_service_matches_live_backend_routes_and_capabilities():
     for removed_route in ("/api/host/register", "/api/host/claim", "/api/host/result"):
         assert removed_route not in source
     assert "payload.calls" in source
-    assert '"create_folder"' in source
-    assert '"replace_in_file"' in source
+    # As capacidades vêm do contrato único (tests/test_device_contract.py cobre a lista).
+    assert "...supportedDeviceTools()" in source
 
 
 def test_device_heartbeat_reuses_the_host_capability_list():

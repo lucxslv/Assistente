@@ -7,9 +7,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_host_advertises_all_music_tools():
-    source = (ROOT / "desktop/src/services/hostService.ts").read_text(encoding="utf-8")
+    from tools.device_contract import device_tools
+
+    supported = {t["name"] for t in device_tools() if t["desktop"] != "missing"}
     for tool in ("play_music", "pause_music", "resume_music", "stop_music", "set_volume"):
-        assert f'"{tool}"' in source
+        assert tool in supported
 
 
 def test_device_executor_delegates_music_and_rejects_unknown_tools():
