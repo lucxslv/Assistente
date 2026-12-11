@@ -43,13 +43,34 @@ export interface WorkspaceState {
 }
 
 export type PanelTool = "changes" | "terminal" | "files" | "preview" | "tasks";
+/** Onde o painel fica: ao lado da conversa (direita/esquerda), embaixo ou flutuando sobre ela. */
+export type PanelDock = "right" | "left" | "bottom" | "float";
+
+export interface PanelRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 
 export interface PanelState {
   /** Aberto por modo. O Chat sempre começa fechado. */
   open: Record<Mode, boolean>;
   /** Ferramenta ativa; null mostra o menu de ferramentas. */
   tool: PanelTool | null;
+  /** Largura nas posições direita/esquerda. */
   width: number;
+  dock: PanelDock;
+  /** Altura na posição de baixo. */
+  height: number;
+  /** Posição e tamanho do painel flutuante (relativos à área da conversa); null = ainda não posicionado. */
+  float: PanelRect | null;
+  /** Ocupa toda a área principal (a conversa some até restaurar). */
+  expanded: boolean;
+  /** Recolhido numa faixa de ícones, sem fechar. */
+  minimized: boolean;
+  /** Aberto numa janela própria (só nesta execução; não é salvo). */
+  detached: boolean;
   /** Pasta do projeto: base de Arquivos, Terminal e Alterações (git). */
   projectDir: string | null;
   previewUrl: string;
@@ -59,6 +80,9 @@ export interface PanelState {
 
 export const PANEL_MIN_WIDTH = 320;
 export const PANEL_DEFAULT_WIDTH = 420;
+export const PANEL_MIN_HEIGHT = 160;
+export const PANEL_DEFAULT_HEIGHT = 300;
+const DOCKS: PanelDock[] = ["right", "left", "bottom", "float"];
 const PANEL_STORAGE_KEY = "charlie_workspace_panel_v1";
 /** Conversa nova, ainda sem id: o fechamento manual vale para ela e passa ao id criado. */
 const NEW_THREAD_KEY = "__new__";
@@ -68,6 +92,12 @@ function loadPanel(): PanelState {
     open: { chat: false, work: false },
     tool: null,
     width: PANEL_DEFAULT_WIDTH,
+    dock: "right",
+    height: PANEL_DEFAULT_HEIGHT,
+    float: null,
+    expanded: false,
+    minimized: false,
+    detached: false,
     projectDir: null,
     previewUrl: "http://localhost:3000",
     dismissed: [],
@@ -79,6 +109,11 @@ function loadPanel(): PanelState {
       open: { chat: false, work: Boolean(saved.workOpen) },
       tool: saved.tool ?? null,
       width: typeof saved.width === "number" ? saved.width : base.width,
+      dock: DOCKS.includes(saved.dock) ? saved.dock : base.dock,
+      height: typeof saved.height === "number" ? saved.height : base.height,
+      float: saved.float && typeof saved.float.width === "number" ? saved.float : null,
+      expanded: Boolean(saved.expanded),
+      minimized: Boolean(saved.minimized),
       projectDir: saved.projectDir ?? null,
       previewUrl: saved.previewUrl || base.previewUrl,
     };
@@ -91,7 +126,18 @@ function savePanel(p: PanelState) {
   try {
     localStorage.setItem(
       PANEL_STORAGE_KEY,
-      JSON.stringify({ workOpen: p.open.work, tool: p.tool, width: p.width, projectDir: p.projectDir, previewUrl: p.previewUrl })
+      JSON.stringify({
+        workOpen: p.open.work,
+        tool: p.tool,
+        width: p.width,
+        dock: p.dock,
+        height: p.height,
+        float: p.float,
+        expanded: p.expanded,
+        minimized: p.minimized,
+        projectDir: p.projectDir,
+        previewUrl: p.previewUrl,
+      })
     );
   } catch {
     /* armazenamento cheio ou bloqueado: segue só em memória */
@@ -523,22 +569,51 @@ export const workspace = {
 // ---------------------------------------------------------------------------
 // Painel direito
 // ---------------------------------------------------------------------------
+/**
+ * Com menos de ~85 colunas as tabelas do PowerShell quebram o nome letra por letra
+ * (e o que já saiu não se reorganiza). Ao abrir o Terminal o painel cresce até aqui.
+ */
+export const TERMINAL_MIN_WIDTH = 640;
+
+const widthFor = (tool: PanelTool | null, width: number, dock: PanelDock) => {
+  if (tool !== "terminal" || (dock !== "right" && dock !== "left") || width >= TERMINAL_MIN_WIDTH) return width;
+  const max = typeof window === "undefined" ? TERMINAL_MIN_WIDTH : Math.round(window.innerWidth * 0.6);
+  return Math.max(width, Math.min(TERMINAL_MIN_WIDTH, max));
+};
+
 const setPanel = (fn: (p: PanelState, s: WorkspaceState) => Partial<PanelState>) =>
   set((s) => {
-    const panel = { ...s.panel, ...fn(s.panel, s) };
+    const next = { ...s.panel, ...fn(s.panel, s) };
+    const panel = next.tool !== s.panel.tool || (next.open[s.mode] && !s.panel.open[s.mode])
+      ? { ...next, width: next.open[s.mode] ? widthFor(next.tool, next.width, next.dock) : next.width }
+      : next;
     savePanel(panel);
     return { panel };
   });
+
+/**
+ * Com o painel numa janela própria, abrir/alternar aqui leva a essa janela (registrado por
+ * services/panelWindow.ts). Mantém o store sem dependência da API de janelas.
+ */
+let detachedHandler: ((tool?: PanelTool | null) => void) | null = null;
+export const setDetachedPanelHandler = (fn: typeof detachedHandler) => {
+  detachedHandler = fn;
+};
 
 export const panelActions = {
   /** Abre ou fecha no modo atual. Fechar à mão no Work impede a abertura automática nesta conversa. */
   toggle() {
     const { mode, panel } = get();
+    if (panel.detached && detachedHandler) return detachedHandler();
     if (panel.open[mode]) panelActions.close();
     else panelActions.open();
   },
   open(tool?: PanelTool | null) {
-    setPanel((p, s) => ({ open: { ...p.open, [s.mode]: true }, ...(tool !== undefined ? { tool } : {}) }));
+    if (get().panel.detached && detachedHandler) {
+      if (tool !== undefined) setPanel(() => ({ tool }));
+      return detachedHandler(tool);
+    }
+    setPanel((p, s) => ({ open: { ...p.open, [s.mode]: true }, minimized: false, ...(tool !== undefined ? { tool } : {}) }));
   },
   close() {
     setPanel((p, s) => {
@@ -552,7 +627,7 @@ export const panelActions = {
   /** Atalho de ferramenta: abre nela; se já está nela, fecha. */
   toggleTool(tool: PanelTool) {
     const { mode, panel } = get();
-    if (panel.open[mode] && panel.tool === tool) panelActions.close();
+    if (panel.open[mode] && panel.tool === tool && !panel.minimized && !panel.detached) panelActions.close();
     else panelActions.open(tool);
   },
   setTool(tool: PanelTool | null) {
@@ -561,6 +636,46 @@ export const panelActions = {
   setWidth(width: number) {
     const max = Math.max(PANEL_MIN_WIDTH, Math.round(window.innerWidth * 0.6));
     setPanel(() => ({ width: Math.min(max, Math.max(PANEL_MIN_WIDTH, Math.round(width))) }));
+  },
+  setHeight(height: number) {
+    const max = Math.max(PANEL_MIN_HEIGHT, Math.round(window.innerHeight * 0.75));
+    setPanel(() => ({ height: Math.min(max, Math.max(PANEL_MIN_HEIGHT, Math.round(height))) }));
+  },
+  setFloat(float: PanelRect) {
+    setPanel(() => ({
+      float: {
+        x: Math.max(0, Math.round(float.x)),
+        y: Math.max(0, Math.round(float.y)),
+        width: Math.max(PANEL_MIN_WIDTH, Math.round(float.width)),
+        height: Math.max(PANEL_MIN_HEIGHT, Math.round(float.height)),
+      },
+    }));
+  },
+  /** "Mover para": troca a posição e volta ao tamanho normal (sai de expandido e minimizado). */
+  setDock(dock: PanelDock) {
+    setPanel((p, s) => ({ dock, expanded: false, minimized: false, open: { ...p.open, [s.mode]: true } }));
+  },
+  /** Ctrl+Shift+\: ocupa a área principal ou volta à posição anterior. Abre o painel se estiver fechado. */
+  toggleExpanded() {
+    const { mode, panel } = get();
+    if (panel.detached && detachedHandler) return detachedHandler();
+    if (!panel.open[mode]) {
+      setPanel((p) => ({ open: { ...p.open, [mode]: true }, expanded: true, minimized: false }));
+      return;
+    }
+    setPanel((p) => ({ expanded: !p.expanded, minimized: false }));
+  },
+  /** Recolhe numa faixa de ícones na mesma borda, ou restaura. */
+  toggleMinimized() {
+    setPanel((p) => ({ minimized: !p.minimized, expanded: false }));
+  },
+  /** Releitura do que a janela do painel salvou (pasta, URL, ferramenta) ao devolvê-lo ao app. */
+  reloadSavedPrefs() {
+    const saved = loadPanel();
+    setPanel(() => ({ projectDir: saved.projectDir, previewUrl: saved.previewUrl, tool: saved.tool }));
+  },
+  setDetached(detached: boolean) {
+    setPanel((p, s) => (detached ? { detached } : { detached, open: { ...p.open, [s.mode]: true }, minimized: false }));
   },
   setProjectDir(projectDir: string | null) {
     setPanel(() => ({ projectDir: projectDir?.trim() || null }));
@@ -574,7 +689,7 @@ export const panelActions = {
    */
   autoOpen(tool: PanelTool) {
     const { mode, panel, activeThreadId } = get();
-    if (mode !== "work" || panel.open.work) return;
+    if (mode !== "work" || panel.open.work || panel.detached) return;
     if (panel.dismissed.includes(activeThreadId ?? NEW_THREAD_KEY)) return;
     panelActions.open(tool);
   },

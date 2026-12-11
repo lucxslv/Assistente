@@ -32,10 +32,13 @@ A área principal tem dois modos que compartilham conversas, histórico e pipeli
 
 ### Painel de workspace (`components/workspace/`)
 
-Painel direito dos dois modos (`WorkspaceDrawer`). No Chat começa fechado; no Work abre sozinho quando surge um diff ou uma aprovação (`usePanelAutoOpen`), a não ser que o usuário tenha fechado o painel naquela conversa. Ctrl+B ou Ctrl+\ alterna; largura (alça de 1px), ferramenta, pasta do projeto e URL do preview ficam em `workspaceStore.panel` (`panelActions`, salvo no localStorage).
+Painel de ferramentas dos dois modos (`WorkspaceDrawer`). No Chat começa fechado; no Work abre sozinho quando surge um diff ou uma aprovação (`usePanelAutoOpen`), a não ser que o usuário tenha fechado o painel naquela conversa. Ctrl+B ou Ctrl+\ alterna; largura (alça de 1px), ferramenta, pasta do projeto e URL do preview ficam em `workspaceStore.panel` (`panelActions`, salvo no localStorage).
 
 - Sem ferramenta escolhida mostra o `WorkspaceLauncher`. Ferramentas: Alterações (`DiffViewerPanel`, Ctrl+Shift+D: sessão ou `git` da pasta do projeto), Terminal (`TerminalPanel`, Ctrl+`), Arquivos (`FileExplorerPanel`, Ctrl+Shift+F), Preview (`PreviewPanel`, Ctrl+Shift+B) e Execuções (`TaskHistoryPanel`, Ctrl+Shift+E).
 - Terminal tem duas abas. **Interativo**: PTY real (`src-tauri/src/pty.rs`, eventos `pty://data`/`pty://exit`, xterm em `ptyTerminal.ts`), só o usuário digita; o executor do Charlie nunca usa o PTY. **Linha a linha**: comandos do Charlie com aprovação na linha e comandos avulsos do usuário via `execute_system_command` (guardas do Rust).
+- Barra do painel: "Layout do painel" (`PanelLayoutMenu`) e Minimizar. Posições (`panel.dock`): direita e esquerda dividem o espaço com a conversa (mínimo de 380px para ela; abaixo de 768px viram gaveta sobreposta), embaixo (altura ajustável) e flutuante (arrasta pelo cabeçalho, redimensiona pelo canto). Expandir (Ctrl+Shift+\) ocupa a área principal; minimizar recolhe numa faixa de ícones sem fechar. Ao abrir o Terminal na direita ou esquerda, o painel cresce para 640px.
+- "Abrir em nova janela" (`services/panelWindow.ts`): o painel vai para a janela `workspace` (`?panel=1`, `PanelWindowApp`). A janela principal continua dona da conversa e espelha mensagens por eventos `workspace://*`; texto para o pedido e "ver na conversa" voltam para ela. Fechar a janela devolve o painel ao app.
+
 - Dados da conversa vêm de `deriveSessionContext(messages)` (`components/shared/sessionContext.ts`, função pura). Ações que escrevem no pedido só preenchem o campo de mensagem, nunca enviam.
 
 O nome oficial é **Chat** e **Work** em rótulos, estados e tipos (`Mode = "chat" | "work"`). Não use "agente" na interface.

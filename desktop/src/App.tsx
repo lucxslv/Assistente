@@ -160,6 +160,12 @@ export function App() {
         panelActions.toggleTool("terminal");
         return;
       }
+      // Ctrl+Shift+\: expandir o painel ou voltar à posição anterior
+      if (e.shiftKey && !e.altKey && (e.code === "Backslash" || e.code === "IntlBackslash" || e.key === "|" || e.key === "\\")) {
+        e.preventDefault();
+        panelActions.toggleExpanded();
+        return;
+      }
       if (!e.shiftKey && !e.altKey && (e.code === "Backslash" || e.code === "IntlBackslash" || e.key === "\\")) {
         e.preventDefault();
         panelActions.toggle();

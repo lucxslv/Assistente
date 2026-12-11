@@ -1,8 +1,9 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { Sidebar } from "./Sidebar";
 import { Header } from "./Header";
 import { ApiTargetBanner } from "../ApiTargetBanner";
-import { useWorkspace } from "../../state/workspaceStore";
+import { selectPanelOpen, useWorkspace } from "../../state/workspaceStore";
+import { startPanelHost } from "../../services/panelWindow";
 import { ChatView } from "../modes/chat/ChatView";
 import { WorkView } from "../modes/work/WorkView";
 import { usePanelAutoOpen, WorkspaceDrawer } from "../workspace/WorkspaceDrawer";
@@ -13,7 +14,11 @@ import { usePanelAutoOpen, WorkspaceDrawer } from "../workspace/WorkspaceDrawer"
  */
 export const AppShell: React.FC = () => {
   const mode = useWorkspace((s) => s.mode);
+  const dock = useWorkspace((s) => s.panel.dock);
+  // Expandido: o painel ocupa a área e a conversa fica escondida (montada, sem perder o estado).
+  const expanded = useWorkspace((s) => s.panel.expanded && !s.panel.minimized && !s.panel.detached && selectPanelOpen(s));
   usePanelAutoOpen();
+  useEffect(() => startPanelHost(), []);
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[var(--ink-2)] text-[var(--text-primary)] font-sans">
       <ApiTargetBanner />
@@ -21,11 +26,14 @@ export const AppShell: React.FC = () => {
       <main className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
         <Header />
         {/* key: a troca de modo remonta a área com um fade curto (micro-interação) */}
-        <div className="relative flex-1 flex min-h-0">
-          <div key={mode} className="flex-1 flex flex-col min-w-0 min-h-0 animate-fade-in" data-mode={mode}>
+        <div
+          className={`relative flex-1 flex min-h-0 ${dock === "bottom" ? "flex-col" : dock === "left" ? "flex-row-reverse" : "flex-row"}`}
+          data-panel-dock={dock}
+        >
+          <div key={mode} className={`flex-1 flex flex-col min-w-0 min-h-0 animate-fade-in ${expanded ? "hidden" : ""}`} data-mode={mode}>
             {mode === "work" ? <WorkView /> : <ChatView />}
           </div>
-          {/* Painel de workspace: compartilhado entre os modos (components/workspace) */}
+          {/* Painel de workspace: compartilhado entre os modos; posição em panel.dock (components/workspace) */}
           <WorkspaceDrawer />
         </div>
       </main>
