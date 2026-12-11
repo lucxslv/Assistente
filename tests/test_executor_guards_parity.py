@@ -62,3 +62,20 @@ def test_power_actions_match_the_registry_contract():
     executor = (ROOT / "desktop/src/services/deviceExecutor.ts").read_text(encoding="utf-8")
     assert '"system_power_action_native"' in executor
     assert 'name === "system_power_action") {' in executor
+
+
+def test_python_log_tail_keeps_only_the_requested_lines(tmp_path, monkeypatch):
+    import tools.background_process as bp
+
+    monkeypatch.setattr(bp, "LOGS_DIR", tmp_path)
+    (tmp_path / "proc_teste01.log").write_text("".join(f"linha {i}\n" for i in range(1, 5001)), encoding="utf-8")
+    out = bp.get_background_process_logs("proc_teste01", max_lines=3)
+    assert out.endswith("linha 4998\nlinha 4999\nlinha 5000\n")
+    assert "linha 4997" not in out
+
+
+def test_desktop_log_tail_reads_from_the_end():
+    source = (ROOT / "desktop/src-tauri/src/background.rs").read_text(encoding="utf-8")
+    assert "fn tail_lines(" in source and "SeekFrom::Start(pos)" in source
+    assert "TAIL_MAX_BYTES" in source
+    assert "std::fs::read(path)" not in source  # o log inteiro não vai mais para a memória

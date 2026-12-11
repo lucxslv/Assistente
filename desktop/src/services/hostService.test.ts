@@ -31,7 +31,7 @@ beforeEach(() => {
   calls = [];
   queue = [
     { call_id: "c1", tool: "list_directory", args: { path: "Documentos" } },
-    { call_id: "c2", tool: "press_key", args: { key: "enter" } },
+    { call_id: "c2", tool: "formatar_disco", args: {} },
     { call_id: "c3", tool: "execute_command", args: {} },
   ];
   localStorage.clear();
@@ -101,9 +101,9 @@ describe("laço do host", () => {
       calls.filter((c) => c.url.includes("/host/tool-results")).map((c) => [c.body.call_id, c.body]),
     );
     expect(results.c1).toMatchObject({ status: "done", output: "[DIR] Relatorios (0 B)" });
-    // Ferramenta que este Desktop ainda não tem: erro honesto, sem chamar o Rust.
+    // Ferramenta que o Desktop não conhece: erro honesto, sem chamar o Rust.
     expect(results.c2).toMatchObject({ status: "error", error_type: "tool_reported_error" });
-    expect(results.c2.output).toContain("ainda não está disponível");
+    expect(results.c2.output).toContain("não é suportada");
     // Argumento obrigatório ausente: barrado pelo contrato.
     expect(results.c3).toMatchObject({ status: "error" });
     expect(results.c3.output).toContain("obrigatório 'command'");

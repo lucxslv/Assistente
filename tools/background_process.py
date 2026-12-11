@@ -112,10 +112,12 @@ def get_background_process_logs(process_id: str, max_lines: int = 40) -> str:
         if not log_file_path.exists():
             return "Arquivo de log ainda não gerou saídas."
 
-        with open(log_file_path, "r", encoding="utf-8", errors="replace") as f:
-            lines = f.readlines()
+        # Memória limitada a max_lines linhas, mesmo com logs enormes
+        # (antes o arquivo inteiro ia para a memória a cada consulta).
+        from collections import deque
 
-        tail = lines[-max_lines:] if len(lines) > max_lines else lines
+        with open(log_file_path, "r", encoding="utf-8", errors="replace") as f:
+            tail = list(deque(f, maxlen=max(1, int(max_lines))))
         status = "Em execução"
         if proc_info:
             p = proc_info.get("popen")
