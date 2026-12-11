@@ -7,6 +7,7 @@ import {
   stopMusic,
   setMusicVolume,
 } from "./mediaExecutor";
+import { validateDeviceToolArgs } from "./deviceContract";
 
 export interface CommandExecutionResult {
   stdout: string;
@@ -14,6 +15,10 @@ export interface CommandExecutionResult {
   exit_code: number;
   success: boolean;
   execution_time_ms: number;
+  /** Passou do tempo limite e foi encerrado (padrão: 30 s). */
+  timed_out?: boolean;
+  /** Recusado pelas proteções contra comandos destrutivos; não rodou. */
+  blocked?: boolean;
 }
 
 export interface LocalFileInfo {
@@ -57,12 +62,14 @@ const APP_PROTOCOLS: Record<string, string> = {
 
 export async function executeSystemCommand(
   command: string,
-  cwd?: string
+  cwd?: string,
+  timeoutSecs?: number
 ): Promise<CommandExecutionResult> {
   try {
     return await invoke<CommandExecutionResult>("execute_system_command", {
       command,
       cwd: cwd || null,
+      timeoutSecs: timeoutSecs ?? null,
     });
   } catch (err: any) {
     return {
@@ -95,8 +102,50 @@ export async function getRunningProcesses(): Promise<LocalProcessInfo[]> {
   }
 }
 
+// Mesmo formato e limite de saída do motor Python (tools/file_explorer.py::read_file).
+const READ_FILE_MAX_CHARS = 15000;
+
+interface FileLines {
+  name: string;
+  start: number;
+  end: number;
+  total: number;
+  stopped_early: boolean;
+  content: string;
+}
+
+/**
+ * O Rust lê só o intervalo pedido, percorrendo o arquivo linha a linha; o limite de
+ * saída vale depois. (Antes lia os primeiros 5 MiB e contava linhas só neles: um
+ * intervalo além disso voltava vazio.)
+ */
+async function readFileLines(path: string, startLine?: unknown, endLine?: unknown): Promise<string> {
+  const toLine = (value: unknown) => {
+    const n = Number(value);
+    return value !== undefined && value !== null && Number.isFinite(n) && n >= 1 ? Math.floor(n) : null;
+  };
+  const result = await invoke<FileLines>("read_local_file_lines", {
+    path,
+    startLine: toLine(startLine),
+    endLine: toLine(endLine),
+  });
+  if (result.total === 0) return "O arquivo está vazio.";
+  if (result.start > result.total && !result.stopped_early) {
+    return `Erro: o arquivo '${result.name}' tem ${result.total} linhas; não existe a linha ${result.start}.`;
+  }
+  let content = result.content;
+  if (content.length > READ_FILE_MAX_CHARS) {
+    content = `${content.slice(0, READ_FILE_MAX_CHARS)}\n\n[...CONTEÚDO TRUNCADO POR SEGURANÇA. O ARQUIVO É MUITO GRANDE...]`;
+  }
+  return `--- Arquivo: ${result.name} (Linhas ${result.start} até ${result.end}) ---\n\n${content}`;
+}
+
 export async function executeDeviceTool(name: string, args: Record<string, any>): Promise<string> {
   console.log(`[DeviceExecutor] Executando comando nativo no Windows: ${name}`, args);
+
+  // Argumentos conferidos contra o contrato único (shared/tools/device-tools.json).
+  const invalid = validateDeviceToolArgs(name, args || {});
+  if (invalid) return invalid;
 
   // Execução nativa direta no Windows usando capacidades do Tauri e Win32
   try {
@@ -116,9 +165,7 @@ export async function executeDeviceTool(name: string, args: Record<string, any>)
     }
 
     if (name === "read_file" || name === "view_file" || name === "cat") {
-      const filePath = String(args.path || "");
-      const res = await readLocalFile(filePath);
-      return res;
+      return await readFileLines(String(args.path || ""), args.start_line, args.end_line);
     }
 
     if (name === "list_directory" || name === "file_explorer.list_directory" || name === "ls" || name === "dir") {
@@ -154,6 +201,7 @@ export async function executeDeviceTool(name: string, args: Record<string, any>)
       const command = String(args.command || args.cmd || "");
       const cwd = args.cwd ? String(args.cwd) : undefined;
       const res = await executeSystemCommand(command, cwd);
+      if (res.blocked) return `Erro: ${res.stderr}`;
       const output = [
         res.stdout ? `STDOUT:\n${res.stdout.trim()}` : "",
         res.stderr ? `STDERR:\n${res.stderr.trim()}` : "",
@@ -161,7 +209,8 @@ export async function executeDeviceTool(name: string, args: Record<string, any>)
       ]
         .filter(Boolean)
         .join("\n\n");
-      return output;
+      // Começa com "Erro" para o host marcar a ferramenta como falha.
+      return res.timed_out ? `Erro: o comando excedeu o tempo limite e foi encerrado.\n\n${output}` : output;
     }
 
     if (name === "get_process_list" || name === "ps") {
@@ -172,6 +221,13 @@ export async function executeDeviceTool(name: string, args: Record<string, any>)
     if (name === "manage_application") {
       const appName = String(args.app_name || "").toLowerCase().trim();
       const action = String(args.action || "open").toLowerCase().trim();
+
+      if (action === "close") {
+        return await invoke<string>("close_application", { appName: String(args.app_name || "") });
+      }
+      if (action !== "open") {
+        return `Erro: Ação desconhecida: ${action}. Use 'open' ou 'close'.`;
+      }
 
       if (action === "open") {
         const target = APP_PROTOCOLS[appName] || `${appName}:`;
@@ -200,9 +256,41 @@ export async function executeDeviceTool(name: string, args: Record<string, any>)
     if (name === "set_volume") return await setMusicVolume(Number(args.level ?? 80));
 
     if (name === "set_system_volume" || name === "volume") {
-      const level = args.level !== undefined ? Number(args.level) : 50;
-      const res = await invoke<string>("set_system_volume", { level });
-      return res;
+      // Core Audio no Rust: define o nível e o mudo (antes o mudo só alternava).
+      const level = args.level !== undefined && args.level !== null ? Number(args.level) : null;
+      const mute = typeof args.mute === "boolean" ? args.mute : null;
+      return await invoke<string>("set_audio_volume", { level, mute });
+    }
+
+    if (name === "press_key") {
+      return await invoke<string>("press_key", { key: String(args.key || "") });
+    }
+
+    if (name === "type_text") {
+      return await invoke<string>("type_text", { text: String(args.text ?? "") });
+    }
+
+    if (name === "start_background_process") {
+      return await invoke<string>("start_background_process", {
+        command: String(args.command || ""),
+        workingDir: args.working_dir ? String(args.working_dir) : null,
+        name: args.name ? String(args.name) : null,
+      });
+    }
+
+    if (name === "get_background_process_logs") {
+      return await invoke<string>("get_background_process_logs", {
+        processId: String(args.process_id || ""),
+        maxLines: args.max_lines !== undefined && args.max_lines !== null ? Number(args.max_lines) : null,
+      });
+    }
+
+    if (name === "list_background_processes") {
+      return await invoke<string>("list_background_processes");
+    }
+
+    if (name === "kill_background_process") {
+      return await invoke<string>("kill_background_process", { processId: String(args.process_id || "") });
     }
 
     if (name === "toggle_mute" || name === "mute") {
@@ -227,7 +315,12 @@ export async function executeDeviceTool(name: string, args: Record<string, any>)
       return res;
     }
 
-    if (name === "lock_workstation" || name === "lock" || name === "system_power_action") {
+    if (name === "system_power_action") {
+      // lock, sleep, shutdown ou restart; qualquer outra ação vira erro (antes, tudo bloqueava a tela).
+      return await invoke<string>("system_power_action_native", { action: String(args.action || "") });
+    }
+
+    if (name === "lock_workstation" || name === "lock") {
       const res = await invoke<string>("lock_workstation");
       return res;
     }

@@ -130,17 +130,23 @@ class TestTransportFactory:
     """Testes para a fábrica get_transport."""
 
     def test_get_transport_device_mode(self, monkeypatch):
-        """Modo device retorna LocalExecutor."""
+        """Modo device: a fila para o Desktop desta máquina (auto), ou só Python com
+        CHARLIE_DEVICE_EXECUTOR=local (plano E4)."""
         monkeypatch.setenv("CHARLIE_RUNTIME_MODE", "device")
         monkeypatch.delenv("VERCEL", raising=False)
+        monkeypatch.delenv("CHARLIE_DEVICE_EXECUTOR", raising=False)
         import importlib
         import config as config_module
         importlib.reload(config_module)
         import core.execution.transport as transport_module
         importlib.reload(transport_module)
-        
+
         transport = transport_module.get_transport()
-        assert isinstance(transport, transport_module.LocalExecutor)
+        assert isinstance(transport, transport_module.DeviceTransport)
+        assert transport.mode == "auto"
+
+        monkeypatch.setenv("CHARLIE_DEVICE_EXECUTOR", "local")
+        assert isinstance(transport_module.get_transport(), transport_module.LocalExecutor)
 
     @pytest.mark.asyncio
     async def test_get_transport_cloud_mode(self, monkeypatch):

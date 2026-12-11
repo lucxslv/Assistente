@@ -8,6 +8,13 @@ use tauri::{
 };
 use reqwest::Client;
 
+pub mod apps;
+pub mod audio;
+pub mod background;
+pub mod folders;
+pub mod input;
+pub mod guards;
+pub mod music;
 pub mod system;
 
 #[derive(Serialize, Clone, Copy)]
@@ -252,93 +259,15 @@ fn close_window(window: tauri::Window) {
 }
 
 fn resolve_local_user_path(input_path: &str) -> std::path::PathBuf {
-    use std::path::{Path, PathBuf};
-
-    let trimmed = input_path.trim().trim_matches('\'').trim_matches('"');
-    let mut clean = trimmed;
-    for prefix in &[
-        "pasta do ", "pasta da ", "pasta de ", "pasta ",
-        "diretório do ", "diretório da ", "diretório ",
-        "diretorio do ", "diretorio da ", "diretorio ",
-        "folder ",
-    ] {
-        if clean.to_lowercase().starts_with(prefix) {
-            clean = &clean[prefix.len()..];
-            break;
-        }
-    }
-    clean = clean.trim().trim_matches('\'').trim_matches('"');
-
-    let lower = clean.to_lowercase();
-    let home = std::env::var("USERPROFILE").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("C:\\"));
-    let onedrive = std::env::var("OneDrive").map(PathBuf::from).unwrap_or_else(|_| home.join("OneDrive"));
-
-    let desktop_dir = if onedrive.join("Desktop").exists() {
-        onedrive.join("Desktop")
-    } else if onedrive.join("Área de Trabalho").exists() {
-        onedrive.join("Área de Trabalho")
-    } else if home.join("Desktop").exists() {
-        home.join("Desktop")
-    } else {
-        home.join("Área de Trabalho")
-    };
-
-    let docs_dir = if onedrive.join("Documentos").exists() {
-        onedrive.join("Documentos")
-    } else if onedrive.join("Documents").exists() {
-        onedrive.join("Documents")
-    } else if home.join("Documentos").exists() {
-        home.join("Documentos")
-    } else {
-        home.join("Documents")
-    };
-
-    let downloads_dir = home.join("Downloads");
-
-    if clean.is_empty() || clean == "." {
-        return desktop_dir;
-    }
-
-    if lower == "desktop" || lower == "área de trabalho" || lower == "area de trabalho" {
-        return desktop_dir;
-    }
-    if lower == "documentos" || lower == "documents" {
-        return docs_dir;
-    }
-    if lower == "downloads" {
-        return downloads_dir;
-    }
-
-    for prefix in &["desktop/", "desktop\\", "área de trabalho/", "área de trabalho\\", "area de trabalho/", "area de trabalho\\"] {
-        if lower.starts_with(prefix) {
-            let sub = &clean[prefix.len()..];
-            return desktop_dir.join(sub);
-        }
-    }
-    for prefix in &["documentos/", "documentos\\", "documents/", "documents\\"] {
-        if lower.starts_with(prefix) {
-            let sub = &clean[prefix.len()..];
-            return docs_dir.join(sub);
-        }
-    }
-    for prefix in &["downloads/", "downloads\\"] {
-        if lower.starts_with(prefix) {
-            let sub = &clean[prefix.len()..];
-            return downloads_dir.join(sub);
-        }
-    }
-
-    let p = Path::new(clean);
-    if p.is_absolute() {
-        return p.to_path_buf();
-    }
-
-    desktop_dir.join(clean)
+    // Regras únicas com o motor Python (shared/tools/user-folders.json) e pastas reais
+    // pelas Known Folders do Windows. Plano E2.
+    folders::resolve_user_path(input_path)
 }
 
 #[tauri::command]
 fn create_local_directory(path: String) -> Result<String, String> {
     let target = resolve_local_user_path(&path);
+    guards::check_path(&target)?;
     std::fs::create_dir_all(&target).map_err(|e| format!("Erro ao criar pasta: {}", e))?;
     Ok(format!("Pasta criada com sucesso em: {}", target.display()))
 }
@@ -346,6 +275,7 @@ fn create_local_directory(path: String) -> Result<String, String> {
 #[tauri::command]
 fn write_local_file(path: String, content: String) -> Result<String, String> {
     let target = resolve_local_user_path(&path);
+    guards::check_path(&target)?;
     if let Some(parent) = target.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -355,41 +285,44 @@ fn write_local_file(path: String, content: String) -> Result<String, String> {
 
 #[tauri::command]
 fn system_power_action_native(action: String) -> Result<String, String> {
-    let act = action.to_lowercase();
-    match act.as_str() {
-        "lock" => {
-            #[cfg(windows)]
-            {
-                use std::process::Command;
-                use std::os::windows::process::CommandExt;
-                let _ = Command::new("rundll32.exe")
-                    .args(&["user32.dll,LockWorkStation"])
-                    .creation_flags(0x08000000)
-                    .spawn();
-                Ok("Computador bloqueado com sucesso.".into())
-            }
-            #[cfg(not(windows))]
-            {
-                Ok("Bloqueio de tela não suportado neste OS.".into())
-            }
-        }
-        "sleep" => {
-            #[cfg(windows)]
-            {
-                use std::process::Command;
-                use std::os::windows::process::CommandExt;
-                let _ = Command::new("rundll32.exe")
-                    .args(&["powrprof.dll,SetSuspendState", "0,1,0"])
-                    .creation_flags(0x08000000)
-                    .spawn();
-                Ok("Comando de suspensão enviado.".into())
-            }
-            #[cfg(not(windows))]
-            {
-                Ok("Suspensão não suportada neste OS.".into())
-            }
-        }
-        _ => Ok(format!("Ação '{}' executada.", action)),
+    let (program, args, message) = power_command(&action)?;
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let output = cmd.output().map_err(|e| format!("Falha ao executar a ação {}: {}", action, e))?;
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(format!("Falha ao executar a ação {}: {}", action, if detail.is_empty() { "erro desconhecido".into() } else { detail }));
+    }
+    Ok(message.to_string())
+}
+
+const LOCK_ARGS: &[&str] = &["user32.dll,LockWorkStation"];
+const SLEEP_ARGS: &[&str] = &["powrprof.dll,SetSuspendState", "0,1,0"];
+const SHUTDOWN_ARGS: &[&str] = &["/s", "/t", "60"];
+const RESTART_ARGS: &[&str] = &["/r", "/t", "60"];
+
+/// Programa, argumentos e mensagem de cada ação de energia (as mesmas do motor Python:
+/// desligar e reiniciar esperam 60 s, para dar tempo de cancelar com `shutdown /a`).
+fn power_command(action: &str) -> Result<(&'static str, &'static [&'static str], &'static str), String> {
+    match action.trim().to_lowercase().as_str() {
+        "lock" => Ok(("rundll32.exe", LOCK_ARGS, "O computador foi bloqueado com sucesso.")),
+        "sleep" => Ok(("rundll32.exe", SLEEP_ARGS, "O comando de suspensão foi enviado.")),
+        "shutdown" => Ok((
+            "shutdown",
+            SHUTDOWN_ARGS,
+            "Atenção: o computador será desligado em 60 segundos. Para cancelar, rode 'shutdown /a'.",
+        )),
+        "restart" => Ok((
+            "shutdown",
+            RESTART_ARGS,
+            "Atenção: o computador será reiniciado em 60 segundos. Para cancelar, rode 'shutdown /a'.",
+        )),
+        other => Err(format!("Ação desconhecida: {}. Use lock, sleep, shutdown ou restart.", other)),
     }
 }
 
@@ -436,9 +369,13 @@ pub struct CommandExecutionResult {
     pub exit_code: i32,
     pub success: bool,
     pub execution_time_ms: u64,
+    /// O comando passou do tempo limite e foi encerrado.
+    pub timed_out: bool,
+    /// O comando foi recusado pelas proteções (guards::check_command) e não rodou.
+    pub blocked: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct LocalFileInfo {
     pub name: String,
     pub path: String,
@@ -456,69 +393,230 @@ pub struct LocalProcessInfo {
     pub status: String,
 }
 
-#[tauri::command]
-async fn execute_system_command(command: String, cwd: Option<String>) -> Result<CommandExecutionResult, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let start = std::time::Instant::now();
-        let working_dir = cwd.map(|c| resolve_local_user_path(&c));
+/// Tempo máximo padrão de um comando (o mesmo do motor Python). O terminal manual do
+/// painel lateral pede mais; nenhum pedido passa de `MAX_COMMAND_TIMEOUT_SECS`.
+const DEFAULT_COMMAND_TIMEOUT_SECS: u64 = 30;
+const MAX_COMMAND_TIMEOUT_SECS: u64 = 3600;
 
+fn spawn_reader<R: std::io::Read + Send + 'static>(
+    pipe: Option<R>,
+) -> (Arc<Mutex<Vec<u8>>>, std::thread::JoinHandle<()>) {
+    let buffer = Arc::new(Mutex::new(Vec::new()));
+    let sink = buffer.clone();
+    let handle = std::thread::spawn(move || {
+        if let Some(mut pipe) = pipe {
+            let mut chunk = [0u8; 8192];
+            loop {
+                match pipe.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => sink.lock().unwrap().extend_from_slice(&chunk[..n]),
+                }
+            }
+        }
+    });
+    (buffer, handle)
+}
+
+/// Encerra o processo e tudo o que ele abriu (o PowerShell pode ter iniciado filhos).
+fn kill_process_tree(child: &mut std::process::Child) {
     #[cfg(windows)]
     {
-        use std::process::Command;
         use std::os::windows::process::CommandExt;
-        let mut cmd = Command::new("powershell.exe");
-        cmd.args(&["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &command]);
-        cmd.creation_flags(0x08000000);
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &child.id().to_string(), "/T", "/F"])
+            .creation_flags(0x08000000)
+            .output();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Roda o comando com limite de tempo. Ao estourar, encerra a árvore de processos e
+/// devolve o que já tinha saído, com `timed_out = true`.
+fn run_with_timeout(mut cmd: std::process::Command, timeout: Duration) -> Result<CommandExecutionResult, String> {
+    use std::process::Stdio;
+    let start = std::time::Instant::now();
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| format!("Erro ao executar comando: {}", e))?;
+    let (stdout_buf, stdout_reader) = spawn_reader(child.stdout.take());
+    let (stderr_buf, stderr_reader) = spawn_reader(child.stderr.take());
+
+    let deadline = start + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if std::time::Instant::now() >= deadline => break None,
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(e) => {
+                kill_process_tree(&mut child);
+                return Err(format!("Erro ao aguardar o comando: {}", e));
+            }
+        }
+    };
+    let timed_out = status.is_none();
+    if timed_out {
+        kill_process_tree(&mut child);
+    }
+
+    // Um processo filho que herdou a saída pode mantê-la aberta: não espera para sempre.
+    let grace = std::time::Instant::now() + Duration::from_secs(2);
+    for reader in [&stdout_reader, &stderr_reader] {
+        while !reader.is_finished() && std::time::Instant::now() < grace {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    let stdout = String::from_utf8_lossy(&stdout_buf.lock().unwrap()).to_string();
+    let mut stderr = String::from_utf8_lossy(&stderr_buf.lock().unwrap()).to_string();
+    if timed_out {
+        if !stderr.is_empty() {
+            stderr.push('\n');
+        }
+        stderr.push_str(&format!(
+            "Tempo limite de {} s excedido: o comando foi encerrado.",
+            timeout.as_secs()
+        ));
+    }
+    let exit_code = status.and_then(|s| s.code()).unwrap_or(-1);
+    Ok(CommandExecutionResult {
+        stdout,
+        stderr,
+        exit_code,
+        success: status.map(|s| s.success()).unwrap_or(false),
+        execution_time_ms: start.elapsed().as_millis() as u64,
+        timed_out,
+        blocked: false,
+    })
+}
+
+fn blocked_result(reason: String) -> CommandExecutionResult {
+    CommandExecutionResult {
+        stdout: String::new(),
+        stderr: reason,
+        exit_code: -1,
+        success: false,
+        execution_time_ms: 0,
+        timed_out: false,
+        blocked: true,
+    }
+}
+
+#[tauri::command]
+async fn execute_system_command(
+    command: String,
+    cwd: Option<String>,
+    timeout_secs: Option<u64>,
+) -> Result<CommandExecutionResult, String> {
+    if let Err(reason) = guards::check_command(&command) {
+        return Ok(blocked_result(reason));
+    }
+    let timeout = Duration::from_secs(
+        timeout_secs.unwrap_or(DEFAULT_COMMAND_TIMEOUT_SECS).clamp(1, MAX_COMMAND_TIMEOUT_SECS),
+    );
+    tauri::async_runtime::spawn_blocking(move || {
+        // Sem pasta informada, o perfil do usuário (como um terminal novo); antes valia
+        // a pasta de onde o app foi aberto, que muda de máquina para máquina.
+        let working_dir = Some(match cwd.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+            Some(c) => resolve_local_user_path(c),
+            None => folders::known_user_folder("profile"),
+        });
+
+        #[cfg(windows)]
+        let mut cmd = {
+            use std::os::windows::process::CommandExt;
+            let mut cmd = std::process::Command::new("powershell.exe");
+            cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &command]);
+            cmd.creation_flags(0x08000000);
+            cmd
+        };
+        #[cfg(not(windows))]
+        let mut cmd = {
+            let mut cmd = std::process::Command::new("sh");
+            cmd.args(["-c", &command]);
+            cmd
+        };
         if let Some(dir) = working_dir {
             cmd.current_dir(dir);
         }
-
-        let output = cmd.output().map_err(|e| format!("Erro ao executar comando: {}", e))?;
-        let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-        let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-        let exit_code = output.status.code().unwrap_or(-1);
-        let duration = start.elapsed().as_millis() as u64;
-
-        Ok(CommandExecutionResult {
-            stdout,
-            stderr,
-            exit_code,
-            success: output.status.success(),
-            execution_time_ms: duration,
-        })
-    }
-
-    #[cfg(not(windows))]
-    {
-        use std::process::Command;
-        let mut cmd = Command::new("sh");
-        cmd.args(&["-c", &command]);
-        if let Some(dir) = working_dir {
-            cmd.current_dir(dir);
-        }
-
-        let output = cmd.output().map_err(|e| format!("Erro ao executar comando: {}", e))?;
-        let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-        let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-        let exit_code = output.status.code().unwrap_or(-1);
-        let duration = start.elapsed().as_millis() as u64;
-
-        Ok(CommandExecutionResult {
-            stdout,
-            stderr,
-            exit_code,
-            success: output.status.success(),
-            execution_time_ms: duration,
-        })
-    }
+        run_with_timeout(cmd, timeout)
     })
     .await
     .map_err(|e| format!("Erro na tarefa de execução do comando: {}", e))?
 }
 
+/// Trecho de um arquivo de texto (read_file com start_line/end_line).
+#[derive(Debug, Serialize)]
+pub struct FileLines {
+    pub name: String,
+    /// Primeira linha devolvida (1 = primeira do arquivo).
+    pub start: usize,
+    /// Última linha devolvida (já limitada ao fim do arquivo).
+    pub end: usize,
+    /// Linhas do arquivo inteiro, ou até `end_line` quando a leitura parou antes do fim.
+    pub total: usize,
+    /// A leitura parou em `end_line` sem chegar ao fim do arquivo.
+    pub stopped_early: bool,
+    pub content: String,
+}
+
+/// Para de juntar conteúdo depois disto (o despachante corta a saída em 15 mil caracteres).
+const FILE_LINES_MAX_CONTENT_BYTES: usize = 1024 * 1024;
+
+/// Lê só as linhas pedidas, percorrendo o arquivo linha a linha: o intervalo funciona
+/// em qualquer ponto do arquivo, sem carregar tudo nem cortar o arquivo antes de contar.
+#[tauri::command]
+fn read_local_file_lines(path: String, start_line: Option<usize>, end_line: Option<usize>) -> Result<FileLines, String> {
+    use std::io::BufRead;
+
+    let target = resolve_local_user_path(&path);
+    guards::check_path(&target)?;
+    if !target.exists() {
+        return Err(format!("Arquivo não encontrado: {}", target.display()));
+    }
+    if target.is_dir() {
+        return Err(format!("O caminho especificado é um diretório: {}", target.display()));
+    }
+    let start = start_line.unwrap_or(1).max(1);
+    let file = std::fs::File::open(&target).map_err(|e| format!("Erro ao abrir arquivo: {}", e))?;
+    let mut reader = std::io::BufReader::new(file);
+
+    let mut total = 0usize;
+    let mut content = String::new();
+    let mut stopped_early = false;
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let read = reader.read_until(b'\n', &mut line).map_err(|e| format!("Erro ao ler arquivo: {}", e))?;
+        if read == 0 {
+            break;
+        }
+        total += 1;
+        if total >= start && content.len() < FILE_LINES_MAX_CONTENT_BYTES {
+            content.push_str(&String::from_utf8_lossy(&line));
+        }
+        if let Some(last) = end_line {
+            if total >= last {
+                // Para aqui: não precisa ler o resto de um arquivo grande.
+                stopped_early = reader.fill_buf().map(|b| !b.is_empty()).unwrap_or(false);
+                break;
+            }
+        }
+    }
+    let end = end_line.map_or(total, |e| e.min(total));
+    Ok(FileLines {
+        name: target.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.clone()),
+        start,
+        end,
+        total,
+        stopped_early,
+        content,
+    })
+}
+
 #[tauri::command]
 fn read_local_file(path: String, max_bytes: Option<usize>) -> Result<String, String> {
     let target = resolve_local_user_path(&path);
+    guards::check_path(&target)?;
     if !target.exists() {
         return Err(format!("Arquivo não encontrado: {}", target.display()));
     }
@@ -544,6 +642,7 @@ fn read_local_file(path: String, max_bytes: Option<usize>) -> Result<String, Str
 #[tauri::command]
 fn list_local_directory(path: String) -> Result<Vec<LocalFileInfo>, String> {
     let target = resolve_local_user_path(&path);
+    guards::check_path(&target)?;
     if !target.exists() {
         return Err(format!("Diretório não encontrado: {}", target.display()));
     }
@@ -973,6 +1072,7 @@ pub fn run() {
             set_system_volume_native,
             execute_system_command,
             read_local_file,
+            read_local_file_lines,
             list_local_directory,
             get_process_list,
             system::get_system_stats,
@@ -985,6 +1085,16 @@ pub fn run() {
             system::take_screenshot,
             system::open_path_or_app,
             system::get_local_ip,
+            music::download_music,
+            audio::set_audio_volume,
+            apps::close_application,
+            input::press_key,
+            input::type_text,
+            background::start_background_process,
+            background::get_background_process_logs,
+            background::list_background_processes,
+            background::kill_background_process,
+            music::read_music_file,
             start_local_backend,
             // Host Service
             host_register,
@@ -1116,4 +1226,200 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+
+#[cfg(all(test, windows))]
+mod executor_tests {
+    use super::*;
+
+    fn powershell(command: &str) -> std::process::Command {
+        let mut cmd = std::process::Command::new("powershell.exe");
+        cmd.args(["-NoProfile", "-NonInteractive", "-Command", command]);
+        cmd
+    }
+
+    #[test]
+    fn command_output_is_captured() {
+        let res = run_with_timeout(powershell("Write-Output 'ola'; exit 3"), Duration::from_secs(30)).unwrap();
+        assert_eq!(res.stdout.trim(), "ola");
+        assert_eq!(res.exit_code, 3);
+        assert!(!res.success && !res.timed_out && !res.blocked);
+    }
+
+    #[test]
+    fn slow_command_is_killed_at_the_timeout() {
+        let started = std::time::Instant::now();
+        let res = run_with_timeout(
+            // Com a saída num pipe, o PowerShell guarda o Write-Output em buffer até o fim;
+            // o Flush garante que "antes" saiu antes de o processo ser encerrado.
+            // O limite de 10 s dá folga para o PowerShell abrir: no runner do GitHub só a
+            // inicialização leva ~2-4 s, e com 2 s o processo morria antes de escrever.
+            powershell("[Console]::Out.WriteLine('antes'); [Console]::Out.Flush(); Start-Sleep -Seconds 60; Write-Output 'depois'"),
+            Duration::from_secs(10),
+        )
+        .unwrap();
+        assert!(res.timed_out);
+        assert!(!res.success);
+        assert!(res.stdout.contains("antes"), "saída parcial perdida: {:?}", res.stdout);
+        assert!(!res.stdout.contains("depois"));
+        assert!(res.stderr.contains("Tempo limite de 10 s"));
+        assert!(started.elapsed() < Duration::from_secs(25), "não encerrou no tempo limite");
+    }
+
+    #[test]
+    fn destructive_command_is_refused_before_running() {
+        let res = tauri::async_runtime::block_on(execute_system_command(
+            "Remove-Item -Path C:\\ -Recurse -Force".into(),
+            None,
+            None,
+        ))
+        .unwrap();
+        assert!(res.blocked);
+        assert!(res.stderr.starts_with("Segurança:"));
+    }
+
+    #[test]
+    fn power_actions_map_to_real_commands() {
+        assert_eq!(power_command("shutdown").unwrap().1, SHUTDOWN_ARGS);
+        assert_eq!(power_command("RESTART").unwrap().1, RESTART_ARGS);
+        assert_eq!(power_command("lock").unwrap().0, "rundll32.exe");
+        assert!(power_command("sleep").unwrap().1[0].starts_with("powrprof"));
+        assert!(power_command("hibernate_everything").is_err());
+        assert!(power_command("").is_err());
+    }
+
+    fn scratch_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("charlie-exec-{}-{}", name, std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn file_commands_round_trip() {
+        let dir = scratch_dir("roundtrip");
+        let d = dir.to_string_lossy().to_string();
+
+        assert!(create_local_directory(format!("{}\\Projetos\\landing", d)).unwrap().contains("Pasta criada"));
+        let file = format!("{}\\Projetos\\landing\\index.html", d);
+        assert!(write_local_file(file.clone(), "<h1>Olá</h1>".into()).unwrap().contains("gravado"));
+        assert_eq!(read_local_file(file.clone(), None).unwrap(), "<h1>Olá</h1>");
+
+        // write cria as pastas que faltam
+        let nested = format!("{}\\novo\\sub\\notas.txt", d);
+        write_local_file(nested.clone(), "x".into()).unwrap();
+        assert!(std::path::Path::new(&nested).exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn line_ranges_work_beyond_the_first_megabytes() {
+        // Arquivo de ~7 MB: as linhas pedidas ficam depois dos 5 MiB que o read_local_file lia.
+        let dir = scratch_dir("lines");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("log-grande.txt");
+        let mut text = String::new();
+        for i in 1..=150_000 {
+            text.push_str(&format!("linha {:06} ................................\n", i));
+        }
+        std::fs::write(&file, &text).unwrap();
+        assert!(text.len() > 5 * 1024 * 1024);
+        let path = file.to_string_lossy().to_string();
+
+        let tail = read_local_file_lines(path.clone(), Some(149_998), Some(150_000)).unwrap();
+        assert_eq!((tail.start, tail.end, tail.total), (149_998, 150_000, 150_000));
+        assert!(tail.content.starts_with("linha 149998"), "{:?}", tail.content);
+        assert_eq!(tail.content.lines().count(), 3);
+
+        let middle = read_local_file_lines(path.clone(), Some(10), Some(12)).unwrap();
+        assert_eq!(middle.content, "linha 000010 ................................\nlinha 000011 ................................\nlinha 000012 ................................\n");
+        assert!(middle.stopped_early);
+
+        let whole = read_local_file_lines(path.clone(), None, None).unwrap();
+        assert_eq!((whole.start, whole.end, whole.total), (1, 150_000, 150_000));
+        assert!(!whole.stopped_early);
+
+        let beyond = read_local_file_lines(path, Some(200_000), None).unwrap();
+        assert_eq!(beyond.total, 150_000);
+        assert!(beyond.content.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn line_ranges_keep_the_last_line_without_newline_and_refuse_protected_files() {
+        let dir = scratch_dir("lines-small");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("curto.txt");
+        std::fs::write(&file, "a\nb\nc").unwrap();
+        let out = read_local_file_lines(file.to_string_lossy().to_string(), Some(2), None).unwrap();
+        assert_eq!((out.content.as_str(), out.end, out.total), ("b\nc", 3, 3));
+        let home = std::env::var("USERPROFILE").unwrap();
+        assert!(read_local_file_lines(format!("{}\\.ssh\\id_rsa", home), None, None).is_err());
+        assert!(read_local_file_lines(dir.to_string_lossy().to_string(), None, None).unwrap_err().contains("diretório"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_truncates_big_files_and_reports_it() {
+        let dir = scratch_dir("truncate");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("grande.txt");
+        std::fs::write(&file, "a".repeat(5000)).unwrap();
+        let out = read_local_file(file.to_string_lossy().to_string(), Some(1024)).unwrap();
+        assert!(out.starts_with(&"a".repeat(1024)));
+        assert!(out.contains("Truncado em 1 KB"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_and_list_report_missing_or_wrong_kind() {
+        let dir = scratch_dir("errors");
+        std::fs::create_dir_all(dir.join("pasta")).unwrap();
+        std::fs::write(dir.join("arquivo.txt"), "x").unwrap();
+        let d = dir.to_string_lossy().to_string();
+        assert!(read_local_file(format!("{}\\nao-existe.txt", d), None).unwrap_err().contains("não encontrado"));
+        assert!(read_local_file(format!("{}\\pasta", d), None).unwrap_err().contains("diretório"));
+        assert!(list_local_directory(format!("{}\\nao-existe", d)).unwrap_err().contains("não encontrado"));
+        assert!(list_local_directory(format!("{}\\arquivo.txt", d)).unwrap_err().contains("não é um diretório"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn listing_puts_folders_first_then_names_ignoring_case() {
+        let dir = scratch_dir("list");
+        std::fs::create_dir_all(dir.join("zeta")).unwrap();
+        std::fs::create_dir_all(dir.join("Alfa")).unwrap();
+        std::fs::write(dir.join("b.txt"), "12345").unwrap();
+        std::fs::write(dir.join("A.md"), "1").unwrap();
+        let entries = list_local_directory(dir.to_string_lossy().to_string()).unwrap();
+        let names: Vec<_> = entries.iter().map(|e| (e.name.as_str(), e.is_dir)).collect();
+        assert_eq!(names, vec![("Alfa", true), ("zeta", true), ("A.md", false), ("b.txt", false)]);
+        assert_eq!(entries.iter().find(|e| e.name == "b.txt").unwrap().size, 5);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn path_resolution_keeps_absolute_paths_and_cleans_natural_language() {
+        assert_eq!(resolve_local_user_path("C:\\dados\\x.txt"), std::path::PathBuf::from("C:\\dados\\x.txt"));
+        assert_eq!(resolve_local_user_path("  \"C:\\dados\"  "), std::path::PathBuf::from("C:\\dados"));
+        assert_eq!(resolve_local_user_path("pasta C:\\dados"), std::path::PathBuf::from("C:\\dados"));
+        assert_eq!(resolve_local_user_path("diretório do C:\\dados"), std::path::PathBuf::from("C:\\dados"));
+        // Nomes amigáveis e relativos caem nas pastas do usuário (Known Folders do Windows;
+        // a tabela completa de casos está em folders.rs / user-folders.test-cases.json).
+        let home = std::path::PathBuf::from(std::env::var("USERPROFILE").unwrap());
+        assert!(resolve_local_user_path("Downloads").starts_with(&home));
+        assert!(resolve_local_user_path("Documentos/relatorio.md").ends_with("relatorio.md"));
+        assert!(resolve_local_user_path("relativo.txt").ends_with("relativo.txt"));
+    }
+
+    #[test]
+    fn file_commands_refuse_protected_paths() {
+        let home = std::env::var("USERPROFILE").unwrap();
+        let secret = format!("{}\\.ssh\\id_rsa", home);
+        assert!(read_local_file(secret.clone(), None).is_err());
+        assert!(write_local_file(format!("{}\\.ssh\\config", home), "x".into()).is_err());
+        assert!(list_local_directory(format!("{}\\.ssh", home)).is_err());
+        assert!(create_local_directory("C:\\Windows\\charlie-teste".into()).is_err());
+    }
 }

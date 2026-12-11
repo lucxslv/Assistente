@@ -52,15 +52,155 @@ class PermissionRequest:
         }
 
 
+def new_permission_id() -> str:
+    """Id de aprovação com 128 bits aleatórios: um id repetido faria um pedido novo
+    herdar a decisão de um pedido antigo no banco."""
+    return f"perm_{uuid.uuid4().hex}"
+
+
+# Intervalo com que a instância que espera a aprovação consulta o banco.
+PERMISSION_POLL_SECONDS = 0.5
+
+
+class PermissionStore:
+    """Onde as aprovações pendentes ficam visíveis para todas as instâncias.
+
+    Na Vercel cada requisição pode cair numa instância diferente: o chat que espera a
+    aprovação roda numa, e o clique em "Permitir" chega em outra, que não tem a
+    aprovação na memória. Com o store, quem espera grava o pedido e consulta o
+    resultado; quem recebe o clique resolve no store.
+    """
+
+    async def insert(self, req: "PermissionRequest", timeout_seconds: float) -> bool:
+        return False
+
+    async def fetch_resolution(self, permission_id: str) -> Optional[tuple[bool, str]]:
+        return None
+
+    async def resolve(
+        self, permission_id: str, approved: bool, user_id: Optional[str], resolved_by: str, reason: str
+    ) -> bool:
+        return False
+
+    async def finalize(self, permission_id: str, status: str, reason: str) -> None:
+        return None
+
+
+class PostgresPermissionStore(PermissionStore):
+    """Store em `public.permission_requests` (DDL em api/db.py e supabase/migrations)."""
+
+    def __init__(self, pool_factory=None) -> None:
+        self._pool_factory = pool_factory
+
+    async def _pool(self):
+        try:
+            if self._pool_factory is not None:
+                pool = self._pool_factory()
+                return await pool if asyncio.iscoroutine(pool) else pool
+            from api.db import get_or_init_db_pool
+
+            return await get_or_init_db_pool()
+        except Exception as exc:
+            logger.debug("PermissionStore: sem banco (%s); aprovações só na memória.", exc)
+            return None
+
+    async def insert(self, req: "PermissionRequest", timeout_seconds: float) -> bool:
+        pool = await self._pool()
+        if not pool:
+            return False
+        import json
+
+        try:
+            async with pool.acquire() as conn:
+                created = await conn.fetchrow(
+                    """
+                    INSERT INTO public.permission_requests
+                        (id, user_id, tool, arguments, risk_level, description, status, expires_at)
+                    VALUES ($1, $2, $3, $4::jsonb, $5, $6, 'pending',
+                            NOW() + make_interval(secs => $7))
+                    ON CONFLICT (id) DO NOTHING
+                    RETURNING id
+                    """,
+                    req.id, req.user_id, req.tool, json.dumps(req.arguments, default=str),
+                    req.risk_level.value, req.description, float(timeout_seconds),
+                )
+            if created is None:
+                # O id já existia: a linha é de outro pedido (talvez já aprovado). Não
+                # compartilhar, senão este pedido herdaria aquela decisão.
+                logger.error("PermissionStore: id %s já existe no banco; aprovação só nesta instância.", req.id)
+                return False
+            return True
+        except Exception as exc:
+            logger.warning("PermissionStore: não gravou %s (%s); aprovação só nesta instância.", req.id, exc)
+            return False
+
+    async def fetch_resolution(self, permission_id: str) -> Optional[tuple[bool, str]]:
+        pool = await self._pool()
+        if not pool:
+            return None
+        try:
+            async with pool.acquire() as conn:
+                row = await conn.fetchrow(
+                    "SELECT status, reason FROM public.permission_requests WHERE id = $1", permission_id
+                )
+        except Exception:
+            return None
+        if not row or row["status"] not in ("approved", "denied"):
+            return None
+        return row["status"] == "approved", row["reason"] or ""
+
+    async def resolve(
+        self, permission_id: str, approved: bool, user_id: Optional[str], resolved_by: str, reason: str
+    ) -> bool:
+        pool = await self._pool()
+        if not pool:
+            return False
+        try:
+            async with pool.acquire() as conn:
+                row = await conn.fetchrow(
+                    """
+                    UPDATE public.permission_requests
+                    SET status = $2, reason = $3, resolved_by = $4, resolved_at = NOW()
+                    WHERE id = $1
+                      AND status = 'pending'
+                      AND expires_at > NOW()
+                      AND ($5::text IS NULL OR user_id IS NULL OR user_id = $5)
+                    RETURNING id
+                    """,
+                    permission_id, "approved" if approved else "denied", reason, resolved_by, user_id,
+                )
+        except Exception as exc:
+            logger.warning("PermissionStore: falha ao resolver %s (%s).", permission_id, exc)
+            return False
+        return row is not None
+
+    async def finalize(self, permission_id: str, status: str, reason: str) -> None:
+        pool = await self._pool()
+        if not pool:
+            return
+        try:
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    UPDATE public.permission_requests
+                    SET status = $2, reason = $3, resolved_at = NOW()
+                    WHERE id = $1 AND status = 'pending'
+                    """,
+                    permission_id, status, reason,
+                )
+        except Exception:
+            pass
+
+
 class PermissionGate:
     """Controlador assíncrono de permissões e bloqueios para ações com risco de modificação do sistema."""
 
     # Mapeamento padrão de ferramentas para níveis de risco
+    # Ferramentas do PC: o risco vem do contrato (shared/tools/device-tools.json) e é
+    # somado no fim da classe. Aqui ficam as demais e os nomes internos do Desktop.
     TOOL_RISK_MAP = {
         # LOW: leitura, status, buscas silenciosas
-        "read_file": RiskLevel.LOW,
         "read_local_file": RiskLevel.LOW,
-        "list_directory": RiskLevel.LOW,
         "list_local_directory": RiskLevel.LOW,
         "get_process_list": RiskLevel.LOW,
         "get_weather": RiskLevel.LOW,
@@ -69,26 +209,16 @@ class PermissionGate:
         "get_system_metrics": RiskLevel.LOW,
         "get_local_ip": RiskLevel.LOW,
         "read_resource": RiskLevel.LOW,
-        "get_background_process_logs": RiskLevel.LOW,
 
         # MEDIUM: escrita de arquivos, pastas, visualização de janelas
-        "write_file": RiskLevel.MEDIUM,
         "write_local_file": RiskLevel.MEDIUM,
-        "create_folder": RiskLevel.MEDIUM,
         "create_local_directory": RiskLevel.MEDIUM,
-        "manage_application": RiskLevel.MEDIUM,
         "send_media_key": RiskLevel.MEDIUM,
-        "set_system_volume": RiskLevel.MEDIUM,
         "set_system_volume_native": RiskLevel.MEDIUM,
 
         # HIGH / CRITICAL: execução de comandos de terminal, processos em background, energia
-        "execute_command": RiskLevel.HIGH,
         "execute_system_command": RiskLevel.HIGH,
-        "run_command": RiskLevel.HIGH,
         "call_mcp_tool": RiskLevel.HIGH,
-        "start_background_process": RiskLevel.HIGH,
-        "kill_background_process": RiskLevel.HIGH,
-        "system_power_action": RiskLevel.CRITICAL,
         "system_power_action_native": RiskLevel.CRITICAL,
         "lock_workstation": RiskLevel.MEDIUM,
         "minimize_all_windows": RiskLevel.LOW,
@@ -101,10 +231,11 @@ class PermissionGate:
         "drop table", "truncate table", "drop database"
     ]
 
-    def __init__(self, require_medium_approval: bool = False) -> None:
+    def __init__(self, require_medium_approval: bool = False, store: Optional[PermissionStore] = None) -> None:
         self.require_medium_approval = require_medium_approval
         self._pending: Dict[str, PermissionRequest] = {}
         self._events: Dict[str, asyncio.Event] = {}
+        self.store: PermissionStore = store if store is not None else PostgresPermissionStore()
 
     def assess_risk(self, tool: str, arguments: Dict[str, Any]) -> RiskLevel:
         """Avalia dinamicamente o nível de risco de uma chamada de ferramenta."""
@@ -148,7 +279,7 @@ class PermissionGate:
             logger.info(f"PermissionGate: Auto-aprovado ({tool}) via CHARLIE_AUTO_APPROVE.")
             return True, "Auto-aprovado para ambiente de teste / automação."
 
-        perm_id = permission_id or f"perm_{uuid.uuid4().hex[:8]}"
+        perm_id = permission_id or new_permission_id()
 
         req = PermissionRequest(
             id=perm_id,
@@ -165,22 +296,46 @@ class PermissionGate:
         self._events[perm_id] = event
 
         logger.info(f"PermissionGate: Bloqueio ativado para permissão {perm_id} ({tool}, risco {risk.value})")
+        shared = await self.store.insert(req, timeout_seconds)
 
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout_seconds
+        final_status = "expired"
         try:
-            # Aguarda aprovação do usuário com timeout seguro
-            await asyncio.wait_for(event.wait(), timeout=timeout_seconds)
-            approved = bool(req.approved)
-            reason = req.reason or ("Aprovado pelo usuário" if approved else "Rejeitado pelo usuário")
-            return approved, reason
-        except asyncio.TimeoutError:
-            req.resolved = True
-            req.approved = False
-            req.reason = "Tempo limite de autorização esgotado (timeout)."
-            logger.warning(f"PermissionGate: Permissão {perm_id} expirou por timeout.")
-            return False, req.reason
+            while True:
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    req.resolved = True
+                    req.approved = False
+                    req.reason = "Tempo limite de autorização esgotado (timeout)."
+                    logger.warning(f"PermissionGate: Permissão {perm_id} expirou por timeout.")
+                    return False, req.reason
+                wait = min(PERMISSION_POLL_SECONDS, remaining) if shared else remaining
+                try:
+                    # Resolvida nesta instância (clique chegou aqui, cancelamento ou timeout local).
+                    await asyncio.wait_for(event.wait(), timeout=wait)
+                    approved = bool(req.approved)
+                    reason = req.reason or ("Aprovado pelo usuário" if approved else "Rejeitado pelo usuário")
+                    final_status = "approved" if approved else "denied"
+                    return approved, reason
+                except asyncio.TimeoutError:
+                    if not shared:
+                        continue
+                # Resolvida por outra instância (o clique caiu em outro servidor).
+                resolution = await self.store.fetch_resolution(perm_id)
+                if resolution is not None:
+                    approved, reason = resolution
+                    req.resolved, req.approved = True, approved
+                    req.reason = reason or ("Aprovado pelo usuário" if approved else "Rejeitado pelo usuário")
+                    final_status = "approved" if approved else "denied"
+                    logger.info(f"PermissionGate: Permissão {perm_id} resolvida em outra instância: {approved}")
+                    return approved, req.reason
         finally:
             self._pending.pop(perm_id, None)
             self._events.pop(perm_id, None)
+            if shared:
+                # Deixa o registro coerente para quem tentar resolver depois.
+                await self.store.finalize(perm_id, final_status, req.reason or final_status)
 
     def resolve_permission(
         self,
@@ -216,6 +371,27 @@ class PermissionGate:
         event.set()
         logger.info(f"PermissionGate: Permissão {permission_id} resolvida como {approved} por {req.resolved_by}")
         return True
+
+    async def resolve_permission_anywhere(
+        self,
+        permission_id: str,
+        approved: bool,
+        user_name: Optional[str] = None,
+        user_id: Optional[str] = None,
+        reason: Optional[str] = None,
+    ) -> bool:
+        """Resolve uma permissão esteja ela nesta instância ou em outra (via store)."""
+        if permission_id in self._pending:
+            return self.resolve_permission(
+                permission_id, approved, user_name=user_name, user_id=user_id, reason=reason
+            )
+        final_reason = reason or ("Aprovado pelo usuário" if approved else "Rejeitado pelo usuário")
+        ok = await self.store.resolve(
+            permission_id, approved, user_id, user_name or user_id or "user", final_reason
+        )
+        if not ok:
+            logger.warning(f"PermissionGate: Permissão {permission_id} não encontrada nesta instância nem no banco.")
+        return ok
 
     def cancel_permission(self, permission_id: str, reason: str = "Operação cancelada pelo usuário") -> bool:
         """Cancela uma requisição pendente de permissão imediatamente."""
@@ -270,6 +446,11 @@ class PermissionGate:
     def get_request(self, permission_id: str) -> Optional[PermissionRequest]:
         return self._pending.get(permission_id)
 
+
+# Risco das ferramentas do PC: vem do contrato único (plano E1).
+from tools.device_contract import device_risk_levels as _device_risk_levels  # noqa: E402
+
+PermissionGate.TOOL_RISK_MAP.update({name: RiskLevel(risk) for name, risk in _device_risk_levels().items()})
 
 # Instância global singleton do Permission Gate
 permission_gate = PermissionGate()

@@ -55,7 +55,7 @@ jobs:
         run: python -c "import api.index, api.main; print('API importada com', len(api.main.app.routes), 'rotas')"
 
   desktop:
-    name: Desktop (typecheck + build)
+    name: Desktop (typecheck + build + testes)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -75,6 +75,10 @@ jobs:
       - run: npm ci
         working-directory: desktop
       - run: npm run build
+        working-directory: desktop
+      # Despachante do executor do PC contra o contrato (shared/tools/device-tools.json)
+      # e o laço do host. Os comandos Rust têm os próprios testes no workflow Desktop Rust.
+      - run: npm test
         working-directory: desktop
 
   web-chat:

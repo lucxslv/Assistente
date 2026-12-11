@@ -236,6 +236,7 @@ class AssistantPipeline:
         images: list[dict] | None = None,
         cancel_event: Any = None,
         request_id: str | None = None,
+        origin_host_id: str | None = None,
     ) -> AsyncGenerator[StreamEvent, None]:
         """Executa o pipeline em modo streaming, emitindo tokens e eventos em tempo real."""
         import inspect
@@ -734,10 +735,10 @@ class AssistantPipeline:
                 # Ferramentas de risco alto/crítico (shell, processos, energia, MCP)
                 # exigem aprovação explícita do dono da conta também no chat —
                 # o modelo pode ter sido induzido por conteúdo externo (web, arquivos).
-                from brain.agent.governance import permission_gate
+                from brain.agent.governance import new_permission_id, permission_gate
                 risk = permission_gate.assess_risk(call.name, call.arguments or {})
                 if permission_gate.needs_approval(risk):
-                    perm_id = f"perm_{uuid.uuid4().hex[:8]}"
+                    perm_id = new_permission_id()
                     perm_description = f"O Charlie quer executar '{friendly_label}' (risco {risk.value.upper()})."
                     yield StreamEvent(
                         type="permission_request",
@@ -804,7 +805,9 @@ class AssistantPipeline:
                 # DEVICE usa o transporte; CLOUD/HOME executam no registry.
                 try:
                     if scope_enum == ToolScope.DEVICE:
-                        result = await transport.execute(tool_call, uid, timeout=15.0)
+                        # origin_host_id = o computador que enviou a mensagem: a ação roda nele.
+                        target = {"target_host_id": origin_host_id} if origin_host_id else {}
+                        result = await transport.execute(tool_call, uid, timeout=15.0, **target)
                         res = result.output
                         tool_status = result.status
                         duration_ms = result.duration_ms

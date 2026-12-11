@@ -53,6 +53,7 @@ class RemoteHostExecutor:
                 SELECT id, user_id, name, capabilities, telemetry, last_seen_at, created_at
                 FROM agent_hosts
                 WHERE user_id = $1 AND last_seen_at > $2
+                ORDER BY last_seen_at DESC
             """, user_id, time.time() - HOST_ONLINE_WINDOW_SECONDS)
         
         return [
@@ -66,9 +67,27 @@ class RemoteHostExecutor:
             for row in rows
         ]
     
-    async def execute(self, call: "ToolCall", user_id: str, timeout: float = 15.0) -> ToolResult:
-        """Executa tool via fila Postgres e aguarda resultado."""
+    async def execute(
+        self,
+        call: "ToolCall",
+        user_id: str,
+        timeout: float = 15.0,
+        target_host_id: Optional[str] = None,
+    ) -> ToolResult:
+        """Executa tool via fila Postgres e aguarda resultado.
+
+        A espera é o maior entre `timeout` e o `timeout_seconds` da ferramenta no
+        contrato (comandos podem levar até 30 s no Desktop).
+
+        `target_host_id` é o computador que pediu a ação (o Desktop manda o próprio id
+        junto com a mensagem). Com ele, a call vai só para esse host e nunca cai em outro
+        computador da conta. Sem ele (Web, celular, missões), vai para o host visto por
+        último.
+        """
         start_time = time.time()
+        from tools.device_contract import device_timeout
+
+        timeout = max(timeout, device_timeout(call.name))
         
         # 1. Verifica pool
         pool = await self._resolve_pool()
@@ -81,9 +100,22 @@ class RemoteHostExecutor:
                 is_recoverable=False
             )
         
-        # 2. Busca hosts online do usuário
+        # 2. Busca hosts online do usuário (mais recente primeiro)
         hosts = await self._get_online_hosts(user_id)
-        if not hosts:
+        if target_host_id:
+            host = next((h for h in hosts if h.host_id == target_host_id), None)
+            if host is None:
+                return ToolResult(
+                    call_id=call.call_id,
+                    status="unavailable",
+                    output=(
+                        f"Sem executor disponível: este computador não está conectado como host para "
+                        f"executar '{call.name}'. A ação não foi enviada para outro computador da conta."
+                    ),
+                    error_type="host_offline",
+                    is_recoverable=False,
+                )
+        elif not hosts:
             return ToolResult(
                 call_id=call.call_id,
                 status="unavailable",
@@ -92,9 +124,28 @@ class RemoteHostExecutor:
                 is_recoverable=False
             )
         
-        # Usa o primeiro host online
-        host = hosts[0]
+        else:
+            host = hosts[0]
         host_id = host.host_id
+
+        # O host anuncia o que executa (contrato shared/tools/device-tools.json). Sem
+        # isso, a call ia para a fila e só voltava como erro depois da ida e volta.
+        # Só para hosts que seguem o contrato: a lista escrita à mão das versões
+        # antigas omitia ferramentas que elas executavam (run_command na 1.0.2).
+        from tools.device_contract import host_follows_contract
+
+        if host_follows_contract(host.capabilities) and call.name not in host.capabilities:
+            return ToolResult(
+                call_id=call.call_id,
+                status="unavailable",
+                output=(
+                    f"O Charlie Desktop em '{host.name}' não executa '{call.name}'. "
+                    "Atualize o app ou use outra forma de fazer isso."
+                ),
+                host_id=host_id,
+                error_type="unsupported_on_host",
+                is_recoverable=False,
+            )
         
         # 3. Insere call na fila com status queued
         call_id = call.call_id or f"call_{uuid.uuid4().hex[:8]}"

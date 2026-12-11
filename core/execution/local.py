@@ -28,7 +28,9 @@ class LocalExecutor:
             online=True
         )]
     
-    async def execute(self, call: "ToolCall", user_id: str, timeout: float = 15.0) -> "ToolResult":
+    async def execute(
+        self, call: "ToolCall", user_id: str, timeout: float = 15.0, target_host_id: "str | None" = None
+    ) -> "ToolResult":
         """Executa a ferramenta via registry e converte para ToolResult."""
         from core.execution.contracts import ToolResult
         

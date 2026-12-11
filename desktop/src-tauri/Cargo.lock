@@ -763,8 +763,10 @@ dependencies = [
 
 [[package]]
 name = "desktop"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
+ "dirs",
+ "regex",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -773,6 +775,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-opener",
  "tokio",
+ "windows 0.62.2",
 ]
 
 [[package]]

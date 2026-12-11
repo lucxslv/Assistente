@@ -97,6 +97,10 @@ async def heartbeat(
                 last_seen_at = EXCLUDED.last_seen_at
         """, host_id, user_id, req.name, json.dumps(req.capabilities), json.dumps(req.telemetry or {}), now_ts, now_dt)
     
+    # Motor local: registra que este Desktop fala com este processo (plano E4).
+    from core.execution.local_hosts import mark_seen
+
+    mark_seen(host_id)
     return {
         "host_id": host_id,
         "server_time": now_dt.isoformat(),
@@ -107,15 +111,24 @@ async def heartbeat(
 @router.get("/pending-calls")
 async def pending_calls(
     limit: int = 10,
+    host_id: Optional[str] = None,
     authorization: Optional[str] = Header(None),
     request: Request = None
 ) -> Dict[str, List[Dict[str, Any]]]:
     """
-    Claim atômico de calls pendentes — FOR UPDATE SKIP LOCKED.
-    
+    Claim atômico das calls pendentes endereçadas a ESTE host — FOR UPDATE SKIP LOCKED.
+
+    Query: ?host_id=<id do host>&limit=N. Sem host_id não entrega nada: antes, qualquer
+    computador da conta pegava qualquer call e a ação rodava no PC errado.
     Response: {calls: [{call_id, tool, args}]}
     """
     user_id = await _resolve_caller(authorization)
+    if not host_id:
+        logger.warning("pending-calls sem host_id (cliente antigo?): nenhuma call entregue.")
+        return {"calls": []}
+    from core.execution.local_hosts import mark_seen
+
+    mark_seen(host_id)
     pool = await get_or_init_db_pool()
     if not pool:
         raise HTTPException(status_code=503, detail="Banco indisponível")
@@ -124,17 +137,17 @@ async def pending_calls(
         rows = await conn.fetch("""
             WITH pending AS (
                 SELECT call_id FROM agent_tool_calls
-                WHERE user_id = $2 AND status = 'queued'
+                WHERE user_id = $2 AND status = 'queued' AND host_id = $1
                 ORDER BY created_at
                 LIMIT $3
                 FOR UPDATE SKIP LOCKED
             )
             UPDATE agent_tool_calls AS calls
-            SET status = 'delivered', host_id = $1
+            SET status = 'delivered'
             FROM pending
             WHERE calls.call_id = pending.call_id
             RETURNING calls.call_id, calls.tool, calls.args
-        """, f"host_{uuid.uuid4().hex[:8]}", user_id, limit)
+        """, host_id, user_id, limit)
         
         calls = [
             {

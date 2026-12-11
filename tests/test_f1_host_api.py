@@ -118,7 +118,9 @@ class TestHostRoutes:
             mock_request = MagicMock()
             mock_request.headers = {"Authorization": "Bearer fake-token"}
             
-            result = await pending_calls(limit=10, authorization="Bearer fake-token", request=mock_request)
+            result = await pending_calls(
+                limit=10, host_id="host-1", authorization="Bearer fake-token", request=mock_request
+            )
             
             # Verify user_id scoping in SQL
             assert mock_conn.fetch.called

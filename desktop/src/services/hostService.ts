@@ -1,41 +1,30 @@
 import { getApiBase } from "./api";
 import { executeDeviceTool, isDeviceToolError } from "./deviceExecutor";
+import { DEVICE_CONTRACT_CAPABILITY, supportedDeviceTools } from "./deviceContract";
 
-/** Capabilities supported by the Windows host */
-export const HOST_CAPABILITIES = [
-  "list_directory",
-  "read_file",
-  "write_file",
-  "replace_in_file",
-  "create_folder",
-  "execute_command",
-  "create_local_directory",
-  "system_power_action",
-  "set_system_volume",
-  "take_screenshot",
+/**
+ * Nomes internos que o Desktop também executa, fora do contrato (o LLM não os recebe;
+ * usados por apelidos e pelo controle remoto).
+ */
+export const HOST_EXTRA_TOOLS = [
   "get_process_list",
-  "list_local_directory",
-  "read_local_file",
   "open_path_or_app",
-  "manage_application",
   "toggle_mute",
   "send_media_key",
-  "send_media_control",
-  "lock_workstation",
   "minimize_all_windows",
-  "take_screenshot",
-  "get_local_ip",
-  // Background process family
-  "start_background_process",
-  "get_background_process_logs",
-  "list_background_processes",
-  "kill_background_process",
-  "play_music",
-  "pause_music",
-  "resume_music",
-  "stop_music",
-  "set_volume",
+  "lock_workstation",
 ] as const;
+
+/**
+ * O que este host anuncia: as ferramentas do contrato que ele executa
+ * (shared/tools/device-tools.json, desktop != "missing") e os nomes internos acima.
+ * Antes a lista era escrita à mão e anunciava ferramentas que o Desktop não tinha.
+ */
+export const HOST_CAPABILITIES: readonly string[] = [
+  ...supportedDeviceTools(),
+  ...HOST_EXTRA_TOOLS,
+  DEVICE_CONTRACT_CAPABILITY,
+];
 
 export interface HostConfig {
   apiBaseUrl: string;
@@ -174,6 +163,15 @@ export function getHostConfig(): HostConfig | null {
   return hostConfig;
 }
 
+/**
+ * Id deste computador como host, enquanto o serviço de host está ativo. Vai junto com
+ * cada mensagem do chat para a nuvem executar as ferramentas do PC aqui, e não no
+ * primeiro computador da conta que estiver online.
+ */
+export function getActiveHostId(): string | null {
+  return isPolling && hostConfig?.hostId ? hostConfig.hostId : null;
+}
+
 /** Issue a revocable host credential that does not expire with the user JWT. */
 async function mintHostCredential(): Promise<void> {
   if (!hostConfig?.userToken) throw new Error("User token not available");
@@ -307,7 +305,9 @@ async function pollForTools(): Promise<void> {
   isClaimPollInFlight = true;
 
   try {
-    const res = await fetch(hostApiUrl(`${HOST_ROUTES.pendingCalls}?limit=10`), {
+    // Só as calls endereçadas a este host: sem o filtro, outro PC da conta pegava a ação.
+    const query = `limit=10&host_id=${encodeURIComponent(hostConfig.hostId || "")}`;
+    const res = await fetch(hostApiUrl(`${HOST_ROUTES.pendingCalls}?${query}`), {
       method: "GET",
       headers: hostAuthHeaders(),
       signal: AbortSignal.timeout(10000),

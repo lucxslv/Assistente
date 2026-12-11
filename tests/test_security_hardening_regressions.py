@@ -90,7 +90,8 @@ async def test_supabase_register_does_not_store_local_password_hash():
             response=MagicMock(),
         )
 
-    assert result.token == "sb-token"
+    # O cliente recebe a sessão do Charlie (30 dias), não o JWT de 1 h do Supabase.
+    assert result.token.startswith("charlie_sess_")
     assert upsert.await_count == 1
     assert upsert.await_args.kwargs.get("password_hash") is None
 

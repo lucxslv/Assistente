@@ -1,0 +1,449 @@
+{
+  "$comment": "Contrato único das ferramentas que agem no PC do usuário (escopo DEVICE). Fonte da verdade para o LLM (tools/registry.py), para o risco (brain/agent/governance.py) e para o executor do Desktop (hostService.ts / deviceExecutor.ts). Plano: docs/plans/2026-12-10-executor-unico.md (E1). 'timeout_seconds' (opcional): quanto a nuvem/motor local espera o Desktop responder pela fila; sem ele, 15 s.",
+  "version": 1,
+  "tools": [
+    {
+      "name": "play_music",
+      "friendly_name": "Reproduzindo música",
+      "risk": "medium",
+      "description": "Toca uma música, artista ou áudio de forma invisível em background.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Nome da música ou artista para buscar e tocar"
+          }
+        },
+        "required": [
+          "query"
+        ]
+      },
+      "desktop": "full",
+      "timeout_seconds": 120
+    },
+    {
+      "name": "pause_music",
+      "friendly_name": "Pausando música",
+      "risk": "medium",
+      "description": "Pausa a música que está tocando atualmente.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      },
+      "desktop": "full"
+    },
+    {
+      "name": "resume_music",
+      "friendly_name": "Retomando música",
+      "risk": "medium",
+      "description": "Retoma a música que estava pausada.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      },
+      "desktop": "full"
+    },
+    {
+      "name": "stop_music",
+      "friendly_name": "Parando música",
+      "risk": "medium",
+      "description": "Para a música que está tocando.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      },
+      "desktop": "full"
+    },
+    {
+      "name": "set_volume",
+      "friendly_name": "Ajustando volume da mídia",
+      "risk": "medium",
+      "description": "Ajusta o volume da música em background.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "level": {
+            "type": "integer",
+            "description": "Nível de volume de 0 a 100"
+          }
+        },
+        "required": [
+          "level"
+        ]
+      },
+      "desktop": "full"
+    },
+    {
+      "name": "set_system_volume",
+      "friendly_name": "Ajustando volume do sistema",
+      "risk": "medium",
+      "description": "Altera o volume principal do computador (Windows) de 0 a 100, ou muta/desmuta completamente o PC.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "level": {
+            "type": "integer",
+            "description": "O nível do volume em porcentagem, de 0 a 100."
+          },
+          "mute": {
+            "type": "boolean",
+            "description": "True para mutar o PC, False para desmutar."
+          }
+        },
+        "required": []
+      },
+      "desktop": "full"
+    },
+    {
+      "name": "system_power_action",
+      "friendly_name": "Executando ação de energia",
+      "risk": "critical",
+      "description": "Executa ações de energia ou segurança no Windows: bloquear tela, desligar, reiniciar ou suspender.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "lock",
+              "sleep",
+              "shutdown",
+              "restart"
+            ],
+            "description": "A ação a ser executada no PC."
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "desktop": "full"
+    },
+    {
+      "name": "manage_application",
+      "friendly_name": "Gerenciando aplicativo",
+      "risk": "medium",
+      "description": "Abre ou fecha um aplicativo no computador (ex: chrome, spotify, vscode, calculadora).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Nome do aplicativo (ex: 'chrome', 'spotify', 'vscode', 'calculadora')."
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "open",
+              "close"
+            ],
+            "description": "'open' para abrir o aplicativo, 'close' para fechar."
+          }
+        },
+        "required": [
+          "app_name",
+          "action"
+        ]
+      },
+      "desktop": "full"
+    },
+    {
+      "name": "execute_command",
+      "friendly_name": "Executando comando no terminal",
+      "risk": "high",
+      "description": "Executa um comando de linha de comando no terminal PowerShell ou CMD do computador Windows do usuário (ex: 'dir', 'git status', 'npm run build'). Use para inspecionar diretórios, rodar comandos e compilar projetos no Windows.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "description": "O comando exato do PowerShell ou CMD a ser executado no Windows."
+          },
+          "cwd": {
+            "type": "string",
+            "description": "Diretório de trabalho opcional onde o comando deve ser executado no Windows."
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "desktop": "full",
+      "timeout_seconds": 45
+    },
+    {
+      "name": "run_command",
+      "friendly_name": "Executando comando no terminal",
+      "risk": "high",
+      "description": "Alias para execute_command: executa um comando de linha de comando no PowerShell ou CMD do Windows do usuário.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "description": "O comando a ser executado no PowerShell do Windows."
+          },
+          "cwd": {
+            "type": "string",
+            "description": "Diretório de trabalho opcional."
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "desktop": "full",
+      "timeout_seconds": 45
+    },
+    {
+      "name": "press_key",
+      "friendly_name": "Enviando atalho de teclado",
+      "risk": "medium",
+      "description": "Pressiona uma tecla ou atalho do teclado do computador (ex: 'space', 'enter', 'ctrl+c', 'win+d', 'f5').",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "A tecla ou combinação a ser pressionada (ex: 'space', 'esc', 'ctrl+shift+esc')."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "desktop": "full"
+    },
+    {
+      "name": "type_text",
+      "friendly_name": "Digitando texto",
+      "risk": "medium",
+      "description": "Digita um texto na janela que estiver em foco no momento usando o teclado virtual.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "O texto exato a ser digitado."
+          }
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "desktop": "full",
+      "timeout_seconds": 30
+    },
+    {
+      "name": "take_screenshot",
+      "friendly_name": "Capturando tela",
+      "risk": "medium",
+      "description": "Tira um print (captura) da tela inteira e salva na pasta do projeto.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "desktop": "full"
+    },
+    {
+      "name": "create_folder",
+      "friendly_name": "Criando pasta",
+      "risk": "medium",
+      "description": "Cria uma nova pasta ou diretório no computador do usuário (ex: 'teste', 'Documentos/Projetos', 'Desktop/Minha Pasta').",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "O nome da pasta ou caminho onde a pasta deve ser criada no computador do usuário (ex: 'teste', 'Desktop/teste', 'Documentos/Nova Pasta')."
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "desktop": "full"
+    },
+    {
+      "name": "list_directory",
+      "friendly_name": "Listando diretório",
+      "risk": "low",
+      "description": "Lista os arquivos e subpastas de uma pasta pessoal do usuário no computador (como 'Downloads', 'Documentos' ou 'Desktop'). Nunca use para tentar inspecionar o servidor ou arquivos internos do sistema.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "O nome da pasta do usuário a ser listada (ex: 'Downloads', 'Documentos', 'Desktop')."
+          }
+        },
+        "required": []
+      },
+      "desktop": "full"
+    },
+    {
+      "name": "read_file",
+      "friendly_name": "Lendo arquivo",
+      "risk": "low",
+      "description": "Lê o conteúdo de um arquivo pessoal do usuário (ex: em Documentos ou Downloads). Não possui permissão para ler arquivos internos do sistema ou código do servidor.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "O caminho do arquivo pessoal do usuário a ser lido."
+          },
+          "start_line": {
+            "type": "integer",
+            "description": "Linha inicial da leitura (opcional, padrão 1)."
+          },
+          "end_line": {
+            "type": "integer",
+            "description": "Linha final da leitura (opcional, lê até o fim se não especificado)."
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "desktop": "full"
+    },
+    {
+      "name": "write_file",
+      "friendly_name": "Gravando arquivo",
+      "risk": "medium",
+      "description": "Cria ou sobrescreve um arquivo de usuário. Proibido para arquivos internos do sistema.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Caminho do arquivo de usuário a ser gravado."
+          },
+          "content": {
+            "type": "string",
+            "description": "O conteúdo completo que será gravado no arquivo."
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ]
+      },
+      "desktop": "full"
+    },
+    {
+      "name": "replace_in_file",
+      "friendly_name": "Editando arquivo",
+      "risk": "medium",
+      "description": "Substitui um trecho específico de texto por outro dentro de um arquivo. Muito útil para fazer pequenas edições sem reescrever tudo.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Caminho do arquivo."
+          },
+          "target_text": {
+            "type": "string",
+            "description": "O texto EXATO que existe hoje e será substituído (inclua espaços e quebras de linha exatas)."
+          },
+          "replacement_text": {
+            "type": "string",
+            "description": "O novo texto que vai entrar no lugar."
+          }
+        },
+        "required": [
+          "path",
+          "target_text",
+          "replacement_text"
+        ]
+      },
+      "desktop": "full"
+    },
+    {
+      "name": "start_background_process",
+      "friendly_name": "Iniciando processo em segundo plano",
+      "risk": "high",
+      "description": "Inicia um processo ou serviço em segundo plano sem bloquear a execução do assistente (ex: servidores web, scripts longos).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "description": "Comando a ser executado no terminal"
+          },
+          "working_dir": {
+            "type": "string",
+            "description": "Diretório de trabalho opcional"
+          },
+          "name": {
+            "type": "string",
+            "description": "Nome descritivo opcional do processo"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "desktop": "full",
+      "timeout_seconds": 30
+    },
+    {
+      "name": "get_background_process_logs",
+      "friendly_name": "Lendo logs de processo",
+      "risk": "low",
+      "description": "Lê as últimas saídas/logs de um processo em segundo plano.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "process_id": {
+            "type": "string",
+            "description": "ID do processo retornado ao iniciar"
+          },
+          "max_lines": {
+            "type": "integer",
+            "description": "Número máximo de linhas finais para ler (padrão 40)"
+          }
+        },
+        "required": [
+          "process_id"
+        ]
+      },
+      "desktop": "full"
+    },
+    {
+      "name": "list_background_processes",
+      "friendly_name": "Listando processos em segundo plano",
+      "risk": "medium",
+      "description": "Lista todos os processos ativos em segundo plano gerenciados pelo assistente.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "desktop": "full"
+    },
+    {
+      "name": "kill_background_process",
+      "friendly_name": "Encerrando processo em segundo plano",
+      "risk": "high",
+      "description": "Encerra um processo em segundo plano e seus subprocessos.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "process_id": {
+            "type": "string",
+            "description": "ID do processo a encerrar"
+          }
+        },
+        "required": [
+          "process_id"
+        ]
+      },
+      "desktop": "full"
+    }
+  ]
+}

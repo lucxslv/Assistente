@@ -99,8 +99,8 @@ def test_tauri_host_service_matches_live_backend_routes_and_capabilities():
     for removed_route in ("/api/host/register", "/api/host/claim", "/api/host/result"):
         assert removed_route not in source
     assert "payload.calls" in source
-    assert '"create_folder"' in source
-    assert '"replace_in_file"' in source
+    # As capacidades vêm do contrato único (tests/test_device_contract.py cobre a lista).
+    assert "...supportedDeviceTools()" in source
 
 
 def test_device_heartbeat_reuses_the_host_capability_list():
@@ -141,13 +141,30 @@ async def test_pending_claim_uses_postgres_valid_atomic_cte(monkeypatch):
     monkeypatch.setattr(host_module, "get_or_init_db_pool", AsyncMock(return_value=pool))
     monkeypatch.setattr(host_module, "get_authorized_device_async", AsyncMock(return_value={"user_id": "user-1"}))
 
-    result = await host_module.pending_calls(limit=10, authorization="Bearer token")
+    result = await host_module.pending_calls(limit=10, host_id="host-a", authorization="Bearer token")
 
     assert result == {"calls": []}
     query = " ".join(conn.fetch.await_args.args[0].split())
     assert query.startswith("WITH pending AS (")
     assert "FOR UPDATE SKIP LOCKED ) UPDATE agent_tool_calls AS calls" in query
     assert "FOR UPDATE SKIP LOCKED RETURNING call_id" not in query
+    # Só pega calls endereçadas a este host, e não troca o host_id de quem a criou.
+    assert "status = 'queued' AND host_id = $1" in query
+    assert "SET status = 'delivered' FROM" in query
+    assert conn.fetch.await_args.args[1] == "host-a"
+
+
+@pytest.mark.asyncio
+async def test_pending_claim_without_host_id_delivers_nothing(monkeypatch):
+    """Cliente sem host_id não pode pegar calls de outro computador da conta."""
+    import api.routes.host as host_module
+
+    pool = MagicMock()
+    monkeypatch.setattr(host_module, "get_or_init_db_pool", AsyncMock(return_value=pool))
+    monkeypatch.setattr(host_module, "get_authorized_device_async", AsyncMock(return_value={"user_id": "user-1"}))
+
+    assert await host_module.pending_calls(limit=10, authorization="Bearer token") == {"calls": []}
+    pool.acquire.assert_not_called()
 
 
 def test_device_heartbeat_waits_for_api_detection_before_registering():

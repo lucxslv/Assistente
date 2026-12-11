@@ -215,7 +215,8 @@ export const AgentSidePanel: React.FC<AgentSidePanelProps> = ({
     setIsExecutingCli(true);
 
     try {
-      const res = await executeSystemCommand(cmd);
+      // Comando digitado pelo usuário: pode demorar mais que os 30 s das ferramentas do agente.
+      const res = await executeSystemCommand(cmd, undefined, 600);
       const outputText = [
         res.stdout ? res.stdout.trim() : "",
         res.stderr ? `STDERR:\n${res.stderr.trim()}` : "",
