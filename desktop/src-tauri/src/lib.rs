@@ -1166,15 +1166,18 @@ mod executor_tests {
         let res = run_with_timeout(
             // Com a saída num pipe, o PowerShell guarda o Write-Output em buffer até o fim;
             // o Flush garante que "antes" saiu antes de o processo ser encerrado.
-            powershell("[Console]::Out.WriteLine('antes'); [Console]::Out.Flush(); Start-Sleep -Seconds 30; Write-Output 'depois'"),
-            Duration::from_secs(2),
+            // O limite de 10 s dá folga para o PowerShell abrir: no runner do GitHub só a
+            // inicialização leva ~2-4 s, e com 2 s o processo morria antes de escrever.
+            powershell("[Console]::Out.WriteLine('antes'); [Console]::Out.Flush(); Start-Sleep -Seconds 60; Write-Output 'depois'"),
+            Duration::from_secs(10),
         )
         .unwrap();
         assert!(res.timed_out);
         assert!(!res.success);
-        assert!(res.stdout.contains("antes") && !res.stdout.contains("depois"));
-        assert!(res.stderr.contains("Tempo limite de 2 s"));
-        assert!(started.elapsed() < Duration::from_secs(15), "não encerrou no tempo limite");
+        assert!(res.stdout.contains("antes"), "saída parcial perdida: {:?}", res.stdout);
+        assert!(!res.stdout.contains("depois"));
+        assert!(res.stderr.contains("Tempo limite de 10 s"));
+        assert!(started.elapsed() < Duration::from_secs(25), "não encerrou no tempo limite");
     }
 
     #[test]
