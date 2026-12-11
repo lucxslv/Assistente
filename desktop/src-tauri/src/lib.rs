@@ -449,7 +449,7 @@ pub struct CommandExecutionResult {
     pub blocked: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct LocalFileInfo {
     pub name: String,
     pub path: String,
