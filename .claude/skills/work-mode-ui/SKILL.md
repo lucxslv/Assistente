@@ -40,7 +40,7 @@ description: Padrões da interface do modo Work (estilo Claude Code) no desktop 
 
 ## Contexto
 
-- Painel da sessão (`SessionPanel`, Ctrl+B): números da sessão, aviso de aprovação pendente e abas Atividade (passos por pedido, clique leva ao passo na conversa), Alterações (arquivos com diff, copiar, mostrar na pasta, pedir ajuste/desfazer), Terminal (comandos e saída) e Contexto (lidos, pastas, buscas, anexos; citar no pedido).
+- Painel de workspace (`components/workspace/`, Ctrl+B): é compartilhado com o Chat; veja a seção no CLAUDE.md. No Work ele abre sozinho em diff novo (Alterações) ou aprovação pendente (Terminal, aba Linha a linha), respeitando quem fechou o painel na conversa. Componentes de bloco (`DiffBlock`, `CommandLogBlock`, `sessionContext`) ficam em `components/shared/`.
 - Os dados vêm de `deriveSessionContext(messages)` (`sessionContext.ts`), não do runtime local. Para levar a um passo, use `focusStep(anchor)`; cada `ToolCallBlock` tem `id = stepAnchor(messageId, i)`.
 - Ações do painel que pedem trabalho ao Charlie (“Desfazer”, “Executar de novo”, sugestões) só preenchem o rascunho e focam o campo; o usuário envia.
 - A sessão do agente é ligada à conversa por `threadId`; ao abrir outra conversa Work, mostre a sessão dela do histórico sem interromper a que está rodando.

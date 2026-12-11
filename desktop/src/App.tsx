@@ -26,7 +26,7 @@ import { startDeviceHeartbeat, stopDeviceHeartbeat } from "./services/deviceHear
 import { useAgent } from "./services/agentRuntimeStore";
 import { toast } from "./services/toast";
 import { appActions, appStore, useApp } from "./state/appStore";
-import { workspace, workspaceStore, useWorkspace } from "./state/workspaceStore";
+import { panelActions, workspace, workspaceStore, useWorkspace } from "./state/workspaceStore";
 
 /**
  * Bootstrap do aplicativo: sessão do usuário, conexão com o motor, telemetria,
@@ -152,6 +152,29 @@ export function App() {
       }
       if (!mod) return;
 
+      // Painel de workspace. Ctrl+` e Ctrl+\\ valem até dentro do terminal; o resto
+      // das teclas com Ctrl vai para o shell quando o foco está nele.
+      const inTerminal = (e.target as HTMLElement | null)?.closest?.(".xterm");
+      if (!e.shiftKey && !e.altKey && (e.code === "Backquote" || e.key === "`")) {
+        e.preventDefault();
+        panelActions.toggleTool("terminal");
+        return;
+      }
+      if (!e.shiftKey && !e.altKey && (e.code === "Backslash" || e.code === "IntlBackslash" || e.key === "\\")) {
+        e.preventDefault();
+        panelActions.toggle();
+        return;
+      }
+      if (inTerminal) return;
+      if (e.shiftKey && !e.altKey) {
+        const tool = ({ d: "changes", f: "files", b: "preview", e: "tasks" } as const)[key as "d" | "f" | "b" | "e"];
+        if (tool) {
+          e.preventDefault();
+          panelActions.toggleTool(tool);
+          return;
+        }
+      }
+
       // Ctrl+1 / Ctrl+2: Chat / Work
       if (!e.shiftKey && !e.altKey && (e.key === "1" || e.key === "2")) {
         e.preventDefault();
@@ -174,9 +197,9 @@ export function App() {
         window.dispatchEvent(new Event(FOCUS_SEARCH_EVENT));
         return;
       }
-      if (!e.shiftKey && key === "b" && workspaceStore.get().mode === "work") {
+      if (!e.shiftKey && key === "b") {
         e.preventDefault();
-        appActions.toggleWorkPanel();
+        panelActions.toggle();
         return;
       }
       if (e.key === ",") {

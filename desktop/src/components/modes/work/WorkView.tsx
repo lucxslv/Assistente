@@ -1,13 +1,11 @@
-import React, { useCallback, useMemo, useRef, useState } from "react";
+import React, { useCallback, useMemo, useRef } from "react";
 import { FolderSearch, Gauge, HardDrive, FileCode2, ArrowRight, ShieldCheck } from "lucide-react";
 import { useWorkspace, workspace } from "../../../state/workspaceStore";
-import { useApp } from "../../../state/appStore";
 import { Composer } from "../../shared/Composer";
 import { useStickToBottom } from "../../shared/useStickToBottom";
 import { JumpToLatest, ThreadSkeleton, UserBubble, isTransientNotice, useCopy } from "../../shared/MessageParts";
 import { WorkTurn } from "./WorkTurn";
 import { ApprovalBar } from "./ApprovalBar";
-import { SessionPanel } from "./SessionPanel";
 
 const WORK_SUGGESTIONS = [
   { icon: FolderSearch, label: "Organizar Downloads", hint: "arquivos e pastas", prompt: "Organize a minha pasta Downloads por tipo de arquivo e me mostre o que mudou." },
@@ -61,18 +59,6 @@ const WorkEmptyState: React.FC<{ composer: React.ReactNode; disabled: boolean }>
   </section>
 );
 
-/** Painel da sessão aberta. Estreito: gaveta sobreposta; a partir de 1280px: coluna fixa. */
-const ContextPanel: React.FC = () => {
-  const [wide, setWide] = useState(false);
-  return (
-    <div
-      className={`${wide ? "w-[min(560px,92%)] xl:w-[600px]" : "w-[min(380px,92%)] xl:w-[400px]"} h-full shrink-0 border-l border-[var(--hairline)] transition-[width] duration-200 absolute right-0 top-0 bottom-0 z-40 shadow-[-24px_0_48px_-24px_rgba(0,0,0,0.8)] xl:static xl:z-auto xl:shadow-none`}
-    >
-      <SessionPanel wide={wide} onToggleWide={() => setWide((v) => !v)} />
-    </div>
-  );
-};
-
 /** Modo Work: execução autônoma com passos, aprovações e painel de contexto. */
 export const WorkView: React.FC = () => {
   const rawMessages = useWorkspace((s) => s.messages);
@@ -80,7 +66,6 @@ export const WorkView: React.FC = () => {
   const isLoadingThread = useWorkspace((s) => s.isLoadingThread && s.messages.length === 0);
   const isStreaming = useWorkspace((s) => s.isStreaming);
   const streamStatus = useWorkspace((s) => s.streamStatus);
-  const panelOpen = useApp((s) => s.workPanelOpen);
 
   const input = useWorkspace((s) => s.draft);
   const setInput = workspace.setDraft;
@@ -122,7 +107,7 @@ export const WorkView: React.FC = () => {
   );
 
   return (
-    <div className="relative flex-1 flex min-h-0">
+    <div className="flex-1 flex min-h-0">
       <div className="flex-1 flex flex-col min-w-0 relative">
         {isEmpty ? (
           <WorkEmptyState composer={composer("hero")} disabled={isStreaming} />
@@ -179,7 +164,6 @@ export const WorkView: React.FC = () => {
           </>
         )}
       </div>
-      {panelOpen && <ContextPanel />}
     </div>
   );
 };

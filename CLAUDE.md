@@ -28,7 +28,15 @@ npx --prefix desktop tsc --noEmit -p desktop
 A área principal tem dois modos que compartilham conversas, histórico e pipeline de envio:
 
 - **Chat** (`components/modes/chat/`): conversa direta, Markdown e ações rápidas na bolha. Ferramentas aparecem só como uma linha compacta.
-- **Work** (`components/modes/work/`): execução autônoma. Passos em linha do tempo (`ToolCallBlock`), diffs (`DiffBlock`), terminal (`CommandLogBlock`), barra de aprovação (`ApprovalBar`) e painel da sessão (`SessionPanel`, Ctrl+B). O painel é derivado só das mensagens da conversa (`sessionContext.ts`, função pura); suas ações preenchem o campo de mensagem para o usuário revisar, nunca executam sozinhas.
+- **Work** (`components/modes/work/`): execução autônoma. Passos em linha do tempo (`ToolCallBlock`), diffs (`DiffBlock`), terminal (`CommandLogBlock`) e barra de aprovação (`ApprovalBar`).
+
+### Painel de workspace (`components/workspace/`)
+
+Painel direito dos dois modos (`WorkspaceDrawer`). No Chat começa fechado; no Work abre sozinho quando surge um diff ou uma aprovação (`usePanelAutoOpen`), a não ser que o usuário tenha fechado o painel naquela conversa. Ctrl+B ou Ctrl+\ alterna; largura (alça de 1px), ferramenta, pasta do projeto e URL do preview ficam em `workspaceStore.panel` (`panelActions`, salvo no localStorage).
+
+- Sem ferramenta escolhida mostra o `WorkspaceLauncher`. Ferramentas: Alterações (`DiffViewerPanel`, Ctrl+Shift+D: sessão ou `git` da pasta do projeto), Terminal (`TerminalPanel`, Ctrl+`), Arquivos (`FileExplorerPanel`, Ctrl+Shift+F), Preview (`PreviewPanel`, Ctrl+Shift+B) e Execuções (`TaskHistoryPanel`, Ctrl+Shift+E).
+- Terminal tem duas abas. **Interativo**: PTY real (`src-tauri/src/pty.rs`, eventos `pty://data`/`pty://exit`, xterm em `ptyTerminal.ts`), só o usuário digita; o executor do Charlie nunca usa o PTY. **Linha a linha**: comandos do Charlie com aprovação na linha e comandos avulsos do usuário via `execute_system_command` (guardas do Rust).
+- Dados da conversa vêm de `deriveSessionContext(messages)` (`components/shared/sessionContext.ts`, função pura). Ações que escrevem no pedido só preenchem o campo de mensagem, nunca enviam.
 
 O nome oficial é **Chat** e **Work** em rótulos, estados e tipos (`Mode = "chat" | "work"`). Não use "agente" na interface.
 

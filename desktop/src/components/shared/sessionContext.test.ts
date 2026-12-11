@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Message } from "../../../types";
+import { Message } from "../../types";
 import { deriveSessionContext, sessionSummaryMarkdown, stepAnchor } from "./sessionContext";
 
 const user = (id: string, content: string): Message => ({ id, name: "Você", type: "user_message", content });

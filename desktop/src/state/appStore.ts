@@ -21,7 +21,6 @@ export interface AppState {
   paletteOpen: boolean;
   shortcutsOpen: boolean;
   /** Painel de contexto do modo Work (arquivos, terminal, revisão). */
-  workPanelOpen: boolean;
   /** Troca de modo pedida com conversa aberta: o seletor pergunta "continuar ou nova". */
   pendingModeChoice: Mode | null;
 }
@@ -37,8 +36,6 @@ export const appStore = createStore<AppState>({
   settingsTab: "account",
   paletteOpen: false,
   shortcutsOpen: false,
-  // Em janelas estreitas o painel vira gaveta sobreposta: começa fechado.
-  workPanelOpen: typeof window === "undefined" || window.innerWidth >= 1280,
   pendingModeChoice: null,
 });
 
@@ -70,9 +67,6 @@ export const appActions = {
   },
   toggleShortcuts() {
     appStore.set((s) => ({ shortcutsOpen: !s.shortcutsOpen }));
-  },
-  toggleWorkPanel() {
-    appStore.set((s) => ({ workPanelOpen: !s.workPanelOpen }));
   },
   /**
    * Pede a troca de modo (seletor, Ctrl+1/Ctrl+2, paleta). Com conversa aberta,

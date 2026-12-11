@@ -63,7 +63,32 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ isOpen, onClose 
     },
     {
       keys: ["Ctrl", "B"],
-      description: "Mostrar ou ocultar o painel de contexto do Work",
+      description: "Mostrar ou ocultar o painel de workspace (também Ctrl+\\)",
+      category: "navigation",
+    },
+    {
+      keys: ["Ctrl", "Shift", "D"],
+      description: "Workspace: alterações (diffs)",
+      category: "navigation",
+    },
+    {
+      keys: ["Ctrl", "`"],
+      description: "Workspace: terminal (interativo e linha a linha)",
+      category: "navigation",
+    },
+    {
+      keys: ["Ctrl", "Shift", "F"],
+      description: "Workspace: arquivos do projeto",
+      category: "navigation",
+    },
+    {
+      keys: ["Ctrl", "Shift", "B"],
+      description: "Workspace: preview / web",
+      category: "navigation",
+    },
+    {
+      keys: ["Ctrl", "Shift", "E"],
+      description: "Workspace: execuções",
       category: "navigation",
     },
     {

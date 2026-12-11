@@ -38,6 +38,64 @@ export interface WorkspaceState {
   streamStatus: string | null;
   /** Rascunho do campo de mensagem: sobrevive à troca de modo. */
   draft: string;
+  /** Painel direito (workspace): ferramentas do lado da conversa. */
+  panel: PanelState;
+}
+
+export type PanelTool = "changes" | "terminal" | "files" | "preview" | "tasks";
+
+export interface PanelState {
+  /** Aberto por modo. O Chat sempre começa fechado. */
+  open: Record<Mode, boolean>;
+  /** Ferramenta ativa; null mostra o menu de ferramentas. */
+  tool: PanelTool | null;
+  width: number;
+  /** Pasta do projeto: base de Arquivos, Terminal e Alterações (git). */
+  projectDir: string | null;
+  previewUrl: string;
+  /** Conversas Work em que o usuário fechou o painel: não abre sozinho de novo nelas. */
+  dismissed: string[];
+}
+
+export const PANEL_MIN_WIDTH = 320;
+export const PANEL_DEFAULT_WIDTH = 420;
+const PANEL_STORAGE_KEY = "charlie_workspace_panel_v1";
+/** Conversa nova, ainda sem id: o fechamento manual vale para ela e passa ao id criado. */
+const NEW_THREAD_KEY = "__new__";
+
+function loadPanel(): PanelState {
+  const base: PanelState = {
+    open: { chat: false, work: false },
+    tool: null,
+    width: PANEL_DEFAULT_WIDTH,
+    projectDir: null,
+    previewUrl: "http://localhost:3000",
+    dismissed: [],
+  };
+  try {
+    const saved = JSON.parse(localStorage.getItem(PANEL_STORAGE_KEY) || "{}");
+    return {
+      ...base,
+      open: { chat: false, work: Boolean(saved.workOpen) },
+      tool: saved.tool ?? null,
+      width: typeof saved.width === "number" ? saved.width : base.width,
+      projectDir: saved.projectDir ?? null,
+      previewUrl: saved.previewUrl || base.previewUrl,
+    };
+  } catch {
+    return base;
+  }
+}
+
+function savePanel(p: PanelState) {
+  try {
+    localStorage.setItem(
+      PANEL_STORAGE_KEY,
+      JSON.stringify({ workOpen: p.open.work, tool: p.tool, width: p.width, projectDir: p.projectDir, previewUrl: p.previewUrl })
+    );
+  } catch {
+    /* armazenamento cheio ou bloqueado: segue só em memória */
+  }
 }
 
 export const workspaceStore = createStore<WorkspaceState>({
@@ -50,6 +108,7 @@ export const workspaceStore = createStore<WorkspaceState>({
   isStreaming: false,
   streamStatus: null,
   draft: "",
+  panel: loadPanel(),
 });
 
 export function useWorkspace<T>(selector: (s: WorkspaceState) => T, isEqual?: (a: T, b: T) => boolean): T {
@@ -66,6 +125,8 @@ export const selectActiveThread = (s: WorkspaceState) =>
 
 /** Há conversa com conteúdo aberta: trocar de modo precisa de uma escolha (continuar ou nova). */
 export const selectNeedsModeChoice = (s: WorkspaceState) => Boolean(s.activeThreadId) && s.messages.length > 0;
+
+export const selectPanelOpen = (s: WorkspaceState) => s.panel.open[s.mode];
 
 export const DEFAULT_THREAD_NAME: Record<Mode, string> = {
   chat: "Nova conversa",
@@ -165,7 +226,14 @@ export const workspace = {
   /** Nova conversa em rascunho: só é criada no servidor no primeiro envio. */
   startNew(mode: Mode = get().mode) {
     loadToken++;
-    set({ activeThreadId: null, messages: [], mode, isLoadingThread: false, streamStatus: null });
+    set((s) => ({
+      activeThreadId: null,
+      messages: [],
+      mode,
+      isLoadingThread: false,
+      streamStatus: null,
+      panel: { ...s.panel, dismissed: s.panel.dismissed.filter((d) => d !== NEW_THREAD_KEY) },
+    }));
   },
 
   /**
@@ -229,6 +297,10 @@ export const workspace = {
         set((s) => ({
           threads: [{ ...created, mode }, ...s.threads.filter((t) => t.id !== created.id)],
           activeThreadId: created.id,
+          // Quem fechou o painel antes do primeiro envio continua com ele fechado.
+          panel: s.panel.dismissed.includes(NEW_THREAD_KEY)
+            ? { ...s.panel, dismissed: s.panel.dismissed.map((d) => (d === NEW_THREAD_KEY ? created.id : d)) }
+            : s.panel,
         }));
       } catch (err) {
         console.error("Erro ao criar conversa:", err);
@@ -445,5 +517,65 @@ export const workspace = {
       streamStatus: null,
       draft: "",
     });
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Painel direito
+// ---------------------------------------------------------------------------
+const setPanel = (fn: (p: PanelState, s: WorkspaceState) => Partial<PanelState>) =>
+  set((s) => {
+    const panel = { ...s.panel, ...fn(s.panel, s) };
+    savePanel(panel);
+    return { panel };
+  });
+
+export const panelActions = {
+  /** Abre ou fecha no modo atual. Fechar à mão no Work impede a abertura automática nesta conversa. */
+  toggle() {
+    const { mode, panel } = get();
+    if (panel.open[mode]) panelActions.close();
+    else panelActions.open();
+  },
+  open(tool?: PanelTool | null) {
+    setPanel((p, s) => ({ open: { ...p.open, [s.mode]: true }, ...(tool !== undefined ? { tool } : {}) }));
+  },
+  close() {
+    setPanel((p, s) => {
+      const key = s.activeThreadId ?? NEW_THREAD_KEY;
+      return {
+        open: { ...p.open, [s.mode]: false },
+        dismissed: s.mode === "work" && !p.dismissed.includes(key) ? [...p.dismissed, key] : p.dismissed,
+      };
+    });
+  },
+  /** Atalho de ferramenta: abre nela; se já está nela, fecha. */
+  toggleTool(tool: PanelTool) {
+    const { mode, panel } = get();
+    if (panel.open[mode] && panel.tool === tool) panelActions.close();
+    else panelActions.open(tool);
+  },
+  setTool(tool: PanelTool | null) {
+    setPanel(() => ({ tool }));
+  },
+  setWidth(width: number) {
+    const max = Math.max(PANEL_MIN_WIDTH, Math.round(window.innerWidth * 0.6));
+    setPanel(() => ({ width: Math.min(max, Math.max(PANEL_MIN_WIDTH, Math.round(width))) }));
+  },
+  setProjectDir(projectDir: string | null) {
+    setPanel(() => ({ projectDir: projectDir?.trim() || null }));
+  },
+  setPreviewUrl(previewUrl: string) {
+    setPanel(() => ({ previewUrl }));
+  },
+  /**
+   * Abertura automática (diff gerado, aprovação pendente). Só no Work, só se fechado e
+   * se o usuário não fechou o painel nesta conversa.
+   */
+  autoOpen(tool: PanelTool) {
+    const { mode, panel, activeThreadId } = get();
+    if (mode !== "work" || panel.open.work) return;
+    if (panel.dismissed.includes(activeThreadId ?? NEW_THREAD_KEY)) return;
+    panelActions.open(tool);
   },
 };

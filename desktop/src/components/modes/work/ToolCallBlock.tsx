@@ -16,9 +16,9 @@ import {
 } from "lucide-react";
 import { ToolCallInfo } from "../../../types";
 import { classifyTool, editPayload, ToolKind, toolResultText } from "../../shared/toolInfo";
-import { DiffBlock, looksLikeUnifiedDiff } from "./DiffBlock";
-import { CommandLogBlock } from "./CommandLogBlock";
-import { FOCUS_STEP_EVENT } from "./sessionContext";
+import { DiffBlock, looksLikeUnifiedDiff } from "../../shared/DiffBlock";
+import { CommandLogBlock } from "../../shared/CommandLogBlock";
+import { FOCUS_STEP_EVENT } from "../../shared/sessionContext";
 
 const KIND_ICON: Record<ToolKind, typeof Wrench> = {
   command: SquareTerminal,

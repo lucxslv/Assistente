@@ -2,8 +2,8 @@ import React from "react";
 import { Keyboard, Minus, PanelRight, Square, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { ModeSwitch } from "./ModeSwitch";
-import { selectActiveThread, useWorkspace, DEFAULT_THREAD_NAME } from "../../state/workspaceStore";
-import { appActions, useApp } from "../../state/appStore";
+import { panelActions, selectActiveThread, selectPanelOpen, useWorkspace, DEFAULT_THREAD_NAME } from "../../state/workspaceStore";
+import { appActions } from "../../state/appStore";
 import { PHASE_LABEL, useWorkPhase } from "../modes/work/workPhase";
 import { WorkPhase } from "../../types";
 
@@ -47,7 +47,7 @@ export const Header: React.FC = () => {
   const mode = useWorkspace((s) => s.mode);
   const title = useWorkspace((s) => selectActiveThread(s)?.name || DEFAULT_THREAD_NAME[s.mode]);
   const isStreaming = useWorkspace((s) => s.isStreaming);
-  const workPanelOpen = useApp((s) => s.workPanelOpen);
+  const panelOpen = useWorkspace(selectPanelOpen);
 
   return (
     <header
@@ -74,21 +74,17 @@ export const Header: React.FC = () => {
       </div>
 
       <div className="flex items-center gap-1 shrink-0">
-        {mode === "work" && (
-          <>
-            <WorkStatusPill />
-            <button
-              type="button"
-              onClick={appActions.toggleWorkPanel}
-              aria-pressed={workPanelOpen}
-              className={`${iconBtn} ${workPanelOpen ? "!text-white bg-white/[0.06]" : ""}`}
-              title="Painel de contexto: arquivos, terminal e revisão (Ctrl+B)"
-              aria-label="Alternar painel de contexto"
-            >
-              <PanelRight className="w-3.5 h-3.5" />
-            </button>
-          </>
-        )}
+        {mode === "work" && <WorkStatusPill />}
+        <button
+          type="button"
+          onClick={panelActions.toggle}
+          aria-pressed={panelOpen}
+          className={`${iconBtn} ${panelOpen ? "!text-white bg-white/[0.06]" : ""}`}
+          title="Workspace: alterações, terminal, arquivos e execuções (Ctrl+B)"
+          aria-label="Alternar painel de workspace"
+        >
+          <PanelRight className="w-3.5 h-3.5" />
+        </button>
         <button
           type="button"
           onClick={appActions.toggleShortcuts}

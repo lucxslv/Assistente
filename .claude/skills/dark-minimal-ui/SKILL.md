@@ -37,7 +37,7 @@ description: Sistema visual escuro e minimalista do Charlie (tokens, tipografia,
 
 ## Teclado e acessibilidade
 
-- Atalhos: Ctrl+1 Chat, Ctrl+2 Work, Ctrl+N nova, Ctrl+K paleta, Ctrl+F busca, Ctrl+B painel do Work, Esc fecha/interrompe. Novo atalho vai também no `ShortcutsModal`.
+- Atalhos: Ctrl+1 Chat, Ctrl+2 Work, Ctrl+N nova, Ctrl+K paleta, Ctrl+F busca, Ctrl+B ou Ctrl+\ painel de workspace, Ctrl+` terminal, Ctrl+Shift+D/F/B/E alterações/arquivos/preview/execuções, Esc fecha/interrompe. Novo atalho vai também no `ShortcutsModal`.
 - `role`/`aria-*` corretos: `tablist`/`tab` no seletor de modo, `aria-expanded` em blocos recolhíveis, `role="status"` no estado do Work, `alertdialog` na aprovação.
 - Foco visível sempre; menus focam o primeiro item ao abrir e fecham com Esc ou clique fora.
 - Alvos de toque de 44 px em `pointer: coarse` (`.tap`).

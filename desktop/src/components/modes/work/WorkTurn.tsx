@@ -6,7 +6,7 @@ import { WidgetRegistry } from "../../widgets/WidgetRegistry";
 import { RichContentRenderer } from "../../../../../shared/src/rich-content/RichContentRenderer";
 import { AssistantLabel, Caret, CopyButton, StreamingDots, actionBtn } from "../../shared/MessageParts";
 import { ToolCallBlock } from "./ToolCallBlock";
-import { stepAnchor } from "./sessionContext";
+import { stepAnchor } from "../../shared/sessionContext";
 
 /**
  * Uma resposta no modo Work: raciocínio (recolhível), passos de execução em linha

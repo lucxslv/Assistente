@@ -22,6 +22,8 @@ dirs = "7"
 sysinfo = "0.39.6"
 reqwest = { version = "0.12", features = ["json", "rustls-tls"] }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "time", "sync"] }
+# Terminal interativo do painel (ConPTY no Windows, openpty no Unix).
+portable-pty = "0.9"
 
 [profile.release]
 codegen-units = 1

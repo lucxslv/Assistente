@@ -1,5 +1,5 @@
-import { Message, ToolCallInfo } from "../../../types";
-import { classifyTool, editPayload, ToolInfo, toolResultText } from "../../shared/toolInfo";
+import { Message, ToolCallInfo } from "../../types";
+import { classifyTool, editPayload, ToolInfo, toolResultText } from "./toolInfo";
 import { computeDiff, diffStats, DiffLine, looksLikeUnifiedDiff } from "./DiffBlock";
 
 /**

@@ -1,6 +1,6 @@
 import React from "react";
 import { Check, Copy } from "lucide-react";
-import { useCopy } from "../../shared/MessageParts";
+import { useCopy } from "./MessageParts";
 
 /** Comando executado e sua saída, como num terminal. A saída rola dentro do bloco. */
 export const CommandLogBlock: React.FC<{
