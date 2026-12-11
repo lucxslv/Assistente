@@ -56,18 +56,23 @@ class DeviceTransport:
         self.remote = remote
         self.mode = mode
 
-    async def _desktop_available(self, user_id: str, target_host_id: "str | None") -> bool:
-        try:
-            hosts = await self.remote.hosts_for(user_id)
-        except Exception:
-            return False
+    def _local_desktop(self, target_host_id: "str | None") -> "str | None":
+        """O Desktop desta máquina: um host que fala com este processo (heartbeat ou
+        consulta à fila nos últimos 30 s). Nunca outro PC da conta, mesmo online no banco
+        compartilhado com a nuvem."""
+        from core.execution.local_hosts import recent_local_hosts
+
+        local = recent_local_hosts()
         if target_host_id:
-            return any(h.host_id == target_host_id for h in hosts)
-        return bool(hosts)
+            return target_host_id if target_host_id in local else None
+        return local[0] if local else None
 
     async def hosts_for(self, user_id: str) -> List[HostInfo]:
         if self.mode != "local":
-            hosts = await self.remote.hosts_for(user_id)
+            from core.execution.local_hosts import recent_local_hosts
+
+            local = set(recent_local_hosts())
+            hosts = [h for h in await self.remote.hosts_for(user_id) if h.host_id in local]
             if hosts or self.mode == "queue":
                 return hosts
         return await self.local.hosts_for(user_id)
@@ -77,8 +82,22 @@ class DeviceTransport:
     ) -> "ToolResult":
         if self.mode == "local":
             return await self.local.execute(call, user_id, timeout, target_host_id)
-        if self.mode == "queue" or await self._desktop_available(user_id, target_host_id):
-            return await self.remote.execute(call, user_id, timeout, target_host_id)
+        desktop = self._local_desktop(target_host_id)
+        if desktop:
+            # Sempre com o id explícito: sem ele, a fila escolheria o host visto por
+            # último na conta, que pode ser outro PC.
+            return await self.remote.execute(call, user_id, timeout, desktop)
+        if self.mode == "queue":
+            return ToolResult(
+                call_id=call.call_id,
+                status="unavailable",
+                output=(
+                    f"Sem executor disponível: o Charlie Desktop desta máquina não está conectado ao "
+                    f"motor local para executar '{call.name}'."
+                ),
+                error_type="host_offline",
+                is_recoverable=False,
+            )
         _warn_python_fallback()
         return await self.local.execute(call, user_id, timeout, target_host_id)
 

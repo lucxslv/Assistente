@@ -97,6 +97,10 @@ async def heartbeat(
                 last_seen_at = EXCLUDED.last_seen_at
         """, host_id, user_id, req.name, json.dumps(req.capabilities), json.dumps(req.telemetry or {}), now_ts, now_dt)
     
+    # Motor local: registra que este Desktop fala com este processo (plano E4).
+    from core.execution.local_hosts import mark_seen
+
+    mark_seen(host_id)
     return {
         "host_id": host_id,
         "server_time": now_dt.isoformat(),
@@ -122,6 +126,9 @@ async def pending_calls(
     if not host_id:
         logger.warning("pending-calls sem host_id (cliente antigo?): nenhuma call entregue.")
         return {"calls": []}
+    from core.execution.local_hosts import mark_seen
+
+    mark_seen(host_id)
     pool = await get_or_init_db_pool()
     if not pool:
         raise HTTPException(status_code=503, detail="Banco indisponível")

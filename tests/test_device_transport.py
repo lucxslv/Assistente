@@ -20,22 +20,75 @@ def _host(host_id):
     return HostInfo(host_id=host_id, name=host_id, capabilities=[], last_seen_at=time.time(), online=True)
 
 
-def _transport(mode, hosts):
+@pytest.fixture(autouse=True)
+def clean_presence():
+    from core.execution import local_hosts
+
+    local_hosts.clear()
+    yield
+    local_hosts.clear()
+
+
+def _connect_here(*host_ids, ago=0.0):
+    """Simula o Desktop mandando heartbeat / consultando a fila neste motor local."""
+    from core.execution import local_hosts
+
+    for host_id in host_ids:
+        local_hosts.mark_seen(host_id)
+        if ago:
+            local_hosts._seen[host_id] = time.time() - ago
+
+
+def _transport(mode, db_hosts):
     local = AsyncMock()
     local.execute = AsyncMock(return_value=ToolResult(call_id="c1", status="success", output="python", host_id="local"))
     local.hosts_for = AsyncMock(return_value=[_host("local")])
     remote = AsyncMock()
     remote.execute = AsyncMock(return_value=ToolResult(call_id="c1", status="success", output="desktop", host_id="pc"))
-    remote.hosts_for = AsyncMock(return_value=hosts)
+    remote.hosts_for = AsyncMock(return_value=[_host(h) for h in db_hosts])
     return DeviceTransport(local=local, remote=remote, mode=mode), local, remote
 
 
 @pytest.mark.asyncio
 async def test_auto_sends_to_this_machines_desktop_when_connected():
-    transport, local, remote = _transport("auto", [_host("pc")])
+    _connect_here("pc")
+    transport, local, remote = _transport("auto", ["pc"])
     result = await transport.execute(CALL, "u1", target_host_id="pc")
     assert result.output == "desktop"
+    assert remote.execute.await_args.args[3] == "pc"
     local.execute.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_targetless_call_goes_to_this_desktop_with_explicit_id():
+    """Missões e aba Agente não mandam host_id: vai para o Desktop daqui, com o id explícito."""
+    _connect_here("pc-velho", ago=10)
+    _connect_here("pc")
+    transport, local, remote = _transport("auto", ["pc", "pc-velho", "notebook-do-trabalho"])
+    await transport.execute(CALL, "u1")
+    assert remote.execute.await_args.args[3] == "pc"
+
+
+@pytest.mark.asyncio
+async def test_other_pcs_of_the_account_are_never_used():
+    """Revisão do PR #17: o banco é o mesmo da nuvem e lista os Desktops de outros PCs."""
+    transport, local, remote = _transport("auto", ["notebook-do-trabalho"])
+    assert (await transport.execute(CALL, "u1")).output == "python"
+    remote.execute.assert_not_called()
+
+    transport, local, remote = _transport("queue", ["notebook-do-trabalho"])
+    result = await transport.execute(CALL, "u1")
+    assert result.status == "unavailable" and "desta máquina" in result.output
+    remote.execute.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_desktop_silent_for_more_than_30s_is_not_connected():
+    """Revisão do PR #17: a janela do banco é de 300 s; aqui vale a presença de 30 s."""
+    _connect_here("pc", ago=45)
+    transport, local, remote = _transport("auto", ["pc"])
+    assert (await transport.execute(CALL, "u1", target_host_id="pc")).output == "python"
+    remote.execute.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -47,24 +100,24 @@ async def test_auto_falls_back_to_python_without_desktop():
 
 
 @pytest.mark.asyncio
-async def test_auto_falls_back_when_the_origin_desktop_is_not_connected():
-    transport, local, remote = _transport("auto", [_host("outro-pc")])
+async def test_origin_desktop_not_connected_here_falls_back():
+    _connect_here("outro-pc")
+    transport, local, remote = _transport("auto", ["outro-pc", "pc"])
     assert (await transport.execute(CALL, "u1", target_host_id="pc")).output == "python"
 
 
 @pytest.mark.asyncio
-async def test_queue_mode_never_uses_python():
-    transport, local, remote = _transport("queue", [])
-    await transport.execute(CALL, "u1")
-    remote.execute.assert_awaited_once()
-    local.execute.assert_not_called()
+async def test_hosts_for_lists_only_desktops_connected_here():
+    _connect_here("pc")
+    transport, _, _ = _transport("auto", ["pc", "notebook-do-trabalho"])
+    assert [h.host_id for h in await transport.hosts_for("u1")] == ["pc"]
 
 
-@pytest.mark.asyncio
-async def test_queue_check_failure_falls_back_safely():
-    transport, local, remote = _transport("auto", [])
-    remote.hosts_for = AsyncMock(side_effect=RuntimeError("sem banco"))
-    assert (await transport.execute(CALL, "u1")).output == "python"
+def test_host_routes_register_local_presence():
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parents[1] / "api/routes/host.py").read_text(encoding="utf-8")
+    assert source.count("mark_seen(host_id)") == 2  # heartbeat e consulta à fila
 
 
 @pytest.mark.parametrize("value,expected", [(None, "auto"), ("queue", "queue"), ("LOCAL", "local"), ("xpto", "auto")])
