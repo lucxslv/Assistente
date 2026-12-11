@@ -52,6 +52,19 @@ def device_risk_levels() -> dict[str, str]:
     return {tool["name"]: tool["risk"] for tool in device_tools()}
 
 
+# Espera padrão pela resposta do host na fila; o contrato pode aumentar por ferramenta.
+DEFAULT_TIMEOUT_SECONDS = 15.0
+
+
+def device_timeout(name: str) -> float:
+    """Quanto esperar o Desktop executar `name` (execute_command tem 30 s de limite no
+    Rust; com 15 s fixos a fila desistia antes do comando terminar)."""
+    for tool in device_tools():
+        if tool["name"] == name:
+            return float(tool.get("timeout_seconds") or DEFAULT_TIMEOUT_SECONDS)
+    return DEFAULT_TIMEOUT_SECONDS
+
+
 def device_friendly_names() -> dict[str, str]:
     return {tool["name"]: tool["friendly_name"] for tool in device_tools()}
 
@@ -77,6 +90,9 @@ def _validate(contract: dict[str, Any]) -> None:
         missing = set(params.get("required", [])) - set(params.get("properties", {}))
         if missing:
             raise ValueError(f"device-tools.json: {name} exige parâmetros não declarados: {sorted(missing)}")
+        timeout = tool.get("timeout_seconds")
+        if timeout is not None and (not isinstance(timeout, (int, float)) or not 1 <= timeout <= 600):
+            raise ValueError(f"device-tools.json: timeout_seconds inválido em {name}: {timeout!r}")
         for key in ("description", "friendly_name"):
             if not tool.get(key):
                 raise ValueError(f"device-tools.json: {name} sem '{key}'.")
