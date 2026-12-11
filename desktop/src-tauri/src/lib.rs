@@ -1275,6 +1275,83 @@ mod executor_tests {
         assert!(power_command("").is_err());
     }
 
+    fn scratch_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("charlie-exec-{}-{}", name, std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn file_commands_round_trip() {
+        let dir = scratch_dir("roundtrip");
+        let d = dir.to_string_lossy().to_string();
+
+        assert!(create_local_directory(format!("{}\\Projetos\\landing", d)).unwrap().contains("Pasta criada"));
+        let file = format!("{}\\Projetos\\landing\\index.html", d);
+        assert!(write_local_file(file.clone(), "<h1>Olá</h1>".into()).unwrap().contains("gravado"));
+        assert_eq!(read_local_file(file.clone(), None).unwrap(), "<h1>Olá</h1>");
+
+        // write cria as pastas que faltam
+        let nested = format!("{}\\novo\\sub\\notas.txt", d);
+        write_local_file(nested.clone(), "x".into()).unwrap();
+        assert!(std::path::Path::new(&nested).exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_truncates_big_files_and_reports_it() {
+        let dir = scratch_dir("truncate");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("grande.txt");
+        std::fs::write(&file, "a".repeat(5000)).unwrap();
+        let out = read_local_file(file.to_string_lossy().to_string(), Some(1024)).unwrap();
+        assert!(out.starts_with(&"a".repeat(1024)));
+        assert!(out.contains("Truncado em 1 KB"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_and_list_report_missing_or_wrong_kind() {
+        let dir = scratch_dir("errors");
+        std::fs::create_dir_all(dir.join("pasta")).unwrap();
+        std::fs::write(dir.join("arquivo.txt"), "x").unwrap();
+        let d = dir.to_string_lossy().to_string();
+        assert!(read_local_file(format!("{}\\nao-existe.txt", d), None).unwrap_err().contains("não encontrado"));
+        assert!(read_local_file(format!("{}\\pasta", d), None).unwrap_err().contains("diretório"));
+        assert!(list_local_directory(format!("{}\\nao-existe", d)).unwrap_err().contains("não encontrado"));
+        assert!(list_local_directory(format!("{}\\arquivo.txt", d)).unwrap_err().contains("não é um diretório"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn listing_puts_folders_first_then_names_ignoring_case() {
+        let dir = scratch_dir("list");
+        std::fs::create_dir_all(dir.join("zeta")).unwrap();
+        std::fs::create_dir_all(dir.join("Alfa")).unwrap();
+        std::fs::write(dir.join("b.txt"), "12345").unwrap();
+        std::fs::write(dir.join("A.md"), "1").unwrap();
+        let entries = list_local_directory(dir.to_string_lossy().to_string()).unwrap();
+        let names: Vec<_> = entries.iter().map(|e| (e.name.as_str(), e.is_dir)).collect();
+        assert_eq!(names, vec![("Alfa", true), ("zeta", true), ("A.md", false), ("b.txt", false)]);
+        assert_eq!(entries.iter().find(|e| e.name == "b.txt").unwrap().size, 5);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn path_resolution_keeps_absolute_paths_and_cleans_natural_language() {
+        assert_eq!(resolve_local_user_path("C:\\dados\\x.txt"), std::path::PathBuf::from("C:\\dados\\x.txt"));
+        assert_eq!(resolve_local_user_path("  \"C:\\dados\"  "), std::path::PathBuf::from("C:\\dados"));
+        assert_eq!(resolve_local_user_path("pasta C:\\dados"), std::path::PathBuf::from("C:\\dados"));
+        assert_eq!(resolve_local_user_path("diretório do C:\\dados"), std::path::PathBuf::from("C:\\dados"));
+        // Nomes amigáveis e relativos caem nas pastas do usuário (regra que a E2 vai trocar
+        // pelas Known Folders do Windows).
+        let home = std::path::PathBuf::from(std::env::var("USERPROFILE").unwrap());
+        assert!(resolve_local_user_path("Downloads").starts_with(&home));
+        assert!(resolve_local_user_path("Documentos/relatorio.md").ends_with("relatorio.md"));
+        assert!(resolve_local_user_path("relativo.txt").ends_with("relativo.txt"));
+    }
+
     #[test]
     fn file_commands_refuse_protected_paths() {
         let home = std::env::var("USERPROFILE").unwrap();
