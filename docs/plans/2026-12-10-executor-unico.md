@@ -102,11 +102,11 @@ Cada etapa é um PR pequeno e entregável sozinho.
 |---|---|---|---|---|
 | E0 | **Correções urgentes no executor atual** | `system_power_action` com as quatro ações do contrato (`lock`, `sleep`, `shutdown`, `restart`) e erro honesto para qualquer outra; timeout nos comandos Rust; lista de caminhos protegidos no Rust | — | ✅ PR #10 |
 | E1 | **Contrato único** | `device-tools.json`; registro Python e `hostService` lendo dele; teste de cobertura no CI | — | ✅ PR #13 |
-| E2 | **Resolvedor de pastas único (Rust)** | Known Folders do Windows; caminho vazio com o mesmo padrão; o Python deixa de resolver pastas para ações no PC | E1 | — |
+| E2 | **Resolvedor de pastas único (Rust)** | Known Folders do Windows; caminho vazio com o mesmo padrão; o Python deixa de resolver pastas para ações no PC | E1 | ✅ este PR |
 | E3 | **Completar o executor** | Processos em segundo plano, `press_key`, `type_text`, fechar aplicativo, intervalo de linhas no `read_file`, `mute` | E1 | — |
 | E4 | **Motor local usa a fila** | Transporte remoto também em modo `device`, com o host da própria máquina | E3 | — |
 | E5 | **Fila rápida** | Long polling em `/host/pending-calls` | — | — |
-| E6 | **Testes do executor no CI Windows** | `cargo test` dos comandos Rust e testes do despachante TS num runner limpo | E1 | ✅ este PR |
+| E6 | **Testes do executor no CI Windows** | `cargo test` dos comandos Rust e testes do despachante TS num runner limpo | E1 | ✅ PR #14 |
 | E7 | **Remover os caminhos duplicados** | Funções Python de `DEVICE`, `device_broker` legado; decisão sobre o loop da aba Agente | E4, E6 | — |
 
 E0, E1 e E5 podem andar em paralelo. A ordem sugerida é **E0 → E1 → E6 → E2 → E3 → E4 → E5 → E7**:
