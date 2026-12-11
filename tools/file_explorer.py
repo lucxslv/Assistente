@@ -1,6 +1,5 @@
 """Ferramentas de exploração e leitura do sistema de arquivos para o LLM."""
 
-import os
 import logging
 from pathlib import Path
 
@@ -60,167 +59,15 @@ def is_blocked_path(p: Path) -> tuple[bool, str]:
 
 
 def resolve_friendly_path(path: str) -> Path:
-    """Resolve caminhos amigáveis, OneDrive e atalhos comuns do sistema operacional."""
-    home = Path.home()
-    onedrive = home / "OneDrive"
+    """Caminho que o LLM escreve -> caminho real (regras em shared/tools/user-folders.json).
 
-    # Mapeamento de pastas especiais do usuário (priorizando OneDrive se ativo no Windows)
-    docs_dir = (
-        onedrive / "Documentos"
-        if (onedrive / "Documentos").exists()
-        else (onedrive / "Documents" if (onedrive / "Documents").exists() else home / "Documents")
-    )
-    desktop_dir = (
-        onedrive / "Desktop"
-        if (onedrive / "Desktop").exists()
-        else (onedrive / "Área de Trabalho" if (onedrive / "Área de Trabalho").exists() else home / "Desktop")
-    )
-    pics_dir = (
-        onedrive / "Imagens"
-        if (onedrive / "Imagens").exists()
-        else (onedrive / "Pictures" if (onedrive / "Pictures").exists() else home / "Pictures")
-    )
-    downloads_dir = home / "Downloads"
+    Mesmo resultado do executor do Desktop: Known Folders do Windows, aliases em
+    português e inglês, caminho vazio = Documentos, relativo = o que já existe numa pasta
+    do usuário ou novo na Área de Trabalho.
+    """
+    from tools.user_folders import resolve_user_path
 
-    if not path or not path.strip() or path.strip() == ".":
-        return docs_dir
-
-    p = path.strip().strip("'\"")
-    # Limpa prefixos naturais que o modelo pode enviar (ex: 'pasta do Bot-Sergoias', 'pasta Bot-Sergoias')
-    clean_p = p
-    for prefix in (
-        "pasta do ",
-        "pasta da ",
-        "pasta de ",
-        "pasta ",
-        "diretório do ",
-        "diretório da ",
-        "diretório ",
-        "diretorio do ",
-        "diretorio da ",
-        "diretorio ",
-        "folder ",
-    ):
-        if clean_p.lower().startswith(prefix):
-            clean_p = clean_p[len(prefix) :].strip().strip("'\"")
-            break
-
-    lower = clean_p.lower()
-
-    if lower in ("downloads", "meus downloads", "~/downloads"):
-        return downloads_dir
-    elif lower in ("desktop", "área de trabalho", "area de trabalho", "~/desktop"):
-        return desktop_dir
-    elif lower in ("documentos", "meus documentos", "documents", "~/documents"):
-        return docs_dir
-    elif lower in ("imagens", "fotos", "pictures", "~/pictures"):
-        return pics_dir
-    elif lower in ("músicas", "musicas", "music", "~/music"):
-        return home / "Music"
-    elif lower in ("vídeos", "videos", "~/videos"):
-        return home / "Videos"
-    elif lower in ("home", "usuário", "usuario", "~"):
-        return home
-    elif clean_p.startswith("~"):
-        return Path(os.path.expanduser(clean_p)).resolve()
-
-    # Subpastas de pastas especiais (ex: 'desktop/teste', 'documentos/meus_arquivos')
-    for prefix in (
-        "desktop/", "desktop\\", "área de trabalho/", "área de trabalho\\", "area de trabalho/", "area de trabalho\\",
-    ):
-        if lower.startswith(prefix):
-            sub = clean_p[len(prefix):].lstrip("/\\")
-            return desktop_dir / sub
-
-    for prefix in (
-        "documentos/", "documentos\\", "documents/", "documents\\",
-    ):
-        if lower.startswith(prefix):
-            sub = clean_p[len(prefix):].lstrip("/\\")
-            return docs_dir / sub
-
-    for prefix in (
-        "downloads/", "downloads\\",
-    ):
-        if lower.startswith(prefix):
-            sub = clean_p[len(prefix):].lstrip("/\\")
-            return downloads_dir / sub
-
-    for prefix in (
-        "imagens/", "imagens\\", "pictures/", "pictures\\",
-    ):
-        if lower.startswith(prefix):
-            sub = clean_p[len(prefix):].lstrip("/\\")
-            return pics_dir / sub
-
-    # Normalização de caminhos genéricos do Windows que o LLM pode inferir
-    # (ex: C:\Users\Public\Documents\..., C:\Users\User\Documents\..., ou caminhos locais quando OneDrive está ativo)
-    norm_slash = clean_p.replace("\\", "/").strip("/")
-    parts = norm_slash.split("/")
-    if len(parts) >= 3 and parts[0].endswith(":") and parts[1].lower() == "users":
-        # Estrutura C:/Users/<user>/<folder>/...
-        if len(parts) >= 4:
-            special_name = parts[3].lower()
-            if special_name in ("documents", "documentos"):
-                sub = "/".join(parts[4:])
-                return (docs_dir / sub).resolve() if sub else docs_dir
-            elif special_name in ("desktop", "área de trabalho", "area de trabalho"):
-                sub = "/".join(parts[4:])
-                return (desktop_dir / sub).resolve() if sub else desktop_dir
-            elif special_name in ("downloads",):
-                sub = "/".join(parts[4:])
-                return (downloads_dir / sub).resolve() if sub else downloads_dir
-            elif special_name in ("pictures", "imagens", "fotos"):
-                sub = "/".join(parts[4:])
-                return (pics_dir / sub).resolve() if sub else pics_dir
-
-    norm_lower = norm_slash.lower()
-    for doc_token in ("users/public/documents", "users/public/documentos", "users/default/documents", "users/default/documentos"):
-        if doc_token in norm_lower:
-            idx = norm_lower.find(doc_token) + len(doc_token)
-            sub = norm_slash[idx:].lstrip("/")
-            return (docs_dir / sub).resolve() if sub else docs_dir
-
-    for desk_token in ("users/public/desktop", "users/default/desktop", "users/public/área de trabalho", "users/public/area de trabalho"):
-        if desk_token in norm_lower:
-            idx = norm_lower.find(desk_token) + len(desk_token)
-            sub = norm_slash[idx:].lstrip("/")
-            return (desktop_dir / sub).resolve() if sub else desktop_dir
-
-    for down_token in ("users/public/downloads", "users/default/downloads"):
-        if down_token in norm_lower:
-            idx = norm_lower.find(down_token) + len(down_token)
-            sub = norm_slash[idx:].lstrip("/")
-            return (downloads_dir / sub).resolve() if sub else downloads_dir
-
-    # Se OneDrive estiver ativo e gerenciando Documentos, redireciona qualquer path
-    # apontando para C:/Users/<usuario>/Documents diretamente para docs_dir (OneDrive/Documentos)
-    try:
-        norm_home_docs = (home / "Documents").as_posix().lower()
-        if norm_lower.startswith(norm_home_docs) and docs_dir != (home / "Documents"):
-            sub = norm_slash[len(norm_home_docs):].lstrip("/")
-            return (docs_dir / sub).resolve() if sub else docs_dir
-    except Exception:
-        pass
-
-    # 1. Tenta o caminho direto se for absoluto ou já existir
-    direct = Path(clean_p).resolve()
-    if direct.exists() or Path(clean_p).is_absolute():
-        return direct
-
-    # 2. Se for relativo e não existe diretamente, busca em diretórios comuns de usuário
-    candidates = [
-        desktop_dir / clean_p,
-        docs_dir / clean_p,
-        downloads_dir / clean_p,
-        home / clean_p,
-    ]
-    for c in candidates:
-        if c.exists():
-            return c.resolve()
-
-    # Se ainda não existe (ex: nova pasta ou novo arquivo), cria no Desktop do usuário
-    return (desktop_dir / clean_p).resolve()
+    return resolve_user_path(path)
 
 
 def create_folder(path: str) -> str:

@@ -1,0 +1,24 @@
+{
+  "$comment": "Regras únicas para transformar o caminho que o LLM escreve ('Documentos/landing', 'Desktop', 'pasta Downloads', 'C:\\Users\\fulano\\Documents\\x') no caminho real. Lidas pelo Rust (desktop/src-tauri/src/folders.rs) e pelo Python (tools/user_folders.py). Onde cada pasta fica vem das Known Folders do Windows (OneDrive, idioma e pasta movida incluídos). Casos de teste comuns aos dois lados: user-folders.test-cases.json. Plano: docs/plans/2026-12-10-executor-unico.md (E2).",
+  "version": 1,
+  "empty_path": "documents",
+  "relative": {
+    "search_existing_in": ["desktop", "documents", "downloads", "profile"],
+    "new_under": "desktop"
+  },
+  "natural_prefixes": [
+    "pasta do ", "pasta da ", "pasta de ", "pasta ",
+    "diretório do ", "diretório da ", "diretório de ", "diretório ",
+    "diretorio do ", "diretorio da ", "diretorio de ", "diretorio ",
+    "folder "
+  ],
+  "aliases": {
+    "desktop": ["desktop", "área de trabalho", "area de trabalho"],
+    "documents": ["documentos", "meus documentos", "documents", "my documents"],
+    "downloads": ["downloads", "meus downloads"],
+    "pictures": ["imagens", "minhas imagens", "fotos", "pictures"],
+    "music": ["músicas", "musicas", "minhas músicas", "music"],
+    "videos": ["vídeos", "videos", "meus vídeos"],
+    "profile": ["home", "usuário", "usuario"]
+  }
+}

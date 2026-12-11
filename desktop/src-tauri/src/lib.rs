@@ -8,6 +8,7 @@ use tauri::{
 };
 use reqwest::Client;
 
+pub mod folders;
 pub mod guards;
 pub mod music;
 pub mod system;
@@ -254,88 +255,9 @@ fn close_window(window: tauri::Window) {
 }
 
 fn resolve_local_user_path(input_path: &str) -> std::path::PathBuf {
-    use std::path::{Path, PathBuf};
-
-    let trimmed = input_path.trim().trim_matches('\'').trim_matches('"');
-    let mut clean = trimmed;
-    for prefix in &[
-        "pasta do ", "pasta da ", "pasta de ", "pasta ",
-        "diretório do ", "diretório da ", "diretório ",
-        "diretorio do ", "diretorio da ", "diretorio ",
-        "folder ",
-    ] {
-        if clean.to_lowercase().starts_with(prefix) {
-            clean = &clean[prefix.len()..];
-            break;
-        }
-    }
-    clean = clean.trim().trim_matches('\'').trim_matches('"');
-
-    let lower = clean.to_lowercase();
-    let home = std::env::var("USERPROFILE").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("C:\\"));
-    let onedrive = std::env::var("OneDrive").map(PathBuf::from).unwrap_or_else(|_| home.join("OneDrive"));
-
-    let desktop_dir = if onedrive.join("Desktop").exists() {
-        onedrive.join("Desktop")
-    } else if onedrive.join("Área de Trabalho").exists() {
-        onedrive.join("Área de Trabalho")
-    } else if home.join("Desktop").exists() {
-        home.join("Desktop")
-    } else {
-        home.join("Área de Trabalho")
-    };
-
-    let docs_dir = if onedrive.join("Documentos").exists() {
-        onedrive.join("Documentos")
-    } else if onedrive.join("Documents").exists() {
-        onedrive.join("Documents")
-    } else if home.join("Documentos").exists() {
-        home.join("Documentos")
-    } else {
-        home.join("Documents")
-    };
-
-    let downloads_dir = home.join("Downloads");
-
-    if clean.is_empty() || clean == "." {
-        return desktop_dir;
-    }
-
-    if lower == "desktop" || lower == "área de trabalho" || lower == "area de trabalho" {
-        return desktop_dir;
-    }
-    if lower == "documentos" || lower == "documents" {
-        return docs_dir;
-    }
-    if lower == "downloads" {
-        return downloads_dir;
-    }
-
-    for prefix in &["desktop/", "desktop\\", "área de trabalho/", "área de trabalho\\", "area de trabalho/", "area de trabalho\\"] {
-        if lower.starts_with(prefix) {
-            let sub = &clean[prefix.len()..];
-            return desktop_dir.join(sub);
-        }
-    }
-    for prefix in &["documentos/", "documentos\\", "documents/", "documents\\"] {
-        if lower.starts_with(prefix) {
-            let sub = &clean[prefix.len()..];
-            return docs_dir.join(sub);
-        }
-    }
-    for prefix in &["downloads/", "downloads\\"] {
-        if lower.starts_with(prefix) {
-            let sub = &clean[prefix.len()..];
-            return downloads_dir.join(sub);
-        }
-    }
-
-    let p = Path::new(clean);
-    if p.is_absolute() {
-        return p.to_path_buf();
-    }
-
-    desktop_dir.join(clean)
+    // Regras únicas com o motor Python (shared/tools/user-folders.json) e pastas reais
+    // pelas Known Folders do Windows. Plano E2.
+    folders::resolve_user_path(input_path)
 }
 
 #[tauri::command]
@@ -1244,15 +1166,18 @@ mod executor_tests {
         let res = run_with_timeout(
             // Com a saída num pipe, o PowerShell guarda o Write-Output em buffer até o fim;
             // o Flush garante que "antes" saiu antes de o processo ser encerrado.
-            powershell("[Console]::Out.WriteLine('antes'); [Console]::Out.Flush(); Start-Sleep -Seconds 30; Write-Output 'depois'"),
-            Duration::from_secs(2),
+            // O limite de 10 s dá folga para o PowerShell abrir: no runner do GitHub só a
+            // inicialização leva ~2-4 s, e com 2 s o processo morria antes de escrever.
+            powershell("[Console]::Out.WriteLine('antes'); [Console]::Out.Flush(); Start-Sleep -Seconds 60; Write-Output 'depois'"),
+            Duration::from_secs(10),
         )
         .unwrap();
         assert!(res.timed_out);
         assert!(!res.success);
-        assert!(res.stdout.contains("antes") && !res.stdout.contains("depois"));
-        assert!(res.stderr.contains("Tempo limite de 2 s"));
-        assert!(started.elapsed() < Duration::from_secs(15), "não encerrou no tempo limite");
+        assert!(res.stdout.contains("antes"), "saída parcial perdida: {:?}", res.stdout);
+        assert!(!res.stdout.contains("depois"));
+        assert!(res.stderr.contains("Tempo limite de 10 s"));
+        assert!(started.elapsed() < Duration::from_secs(25), "não encerrou no tempo limite");
     }
 
     #[test]
@@ -1346,8 +1271,8 @@ mod executor_tests {
         assert_eq!(resolve_local_user_path("  \"C:\\dados\"  "), std::path::PathBuf::from("C:\\dados"));
         assert_eq!(resolve_local_user_path("pasta C:\\dados"), std::path::PathBuf::from("C:\\dados"));
         assert_eq!(resolve_local_user_path("diretório do C:\\dados"), std::path::PathBuf::from("C:\\dados"));
-        // Nomes amigáveis e relativos caem nas pastas do usuário (regra que a E2 vai trocar
-        // pelas Known Folders do Windows).
+        // Nomes amigáveis e relativos caem nas pastas do usuário (Known Folders do Windows;
+        // a tabela completa de casos está em folders.rs / user-folders.test-cases.json).
         let home = std::path::PathBuf::from(std::env::var("USERPROFILE").unwrap());
         assert!(resolve_local_user_path("Downloads").starts_with(&home));
         assert!(resolve_local_user_path("Documentos/relatorio.md").ends_with("relatorio.md"));
