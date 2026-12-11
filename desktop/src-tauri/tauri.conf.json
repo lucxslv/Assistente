@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Charlie",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "identifier": "com.charlie.desktop",
   "build": {
     "beforeDevCommand": "npm run fetch:yt-dlp && npm run dev",
