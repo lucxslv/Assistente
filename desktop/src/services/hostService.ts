@@ -1,6 +1,6 @@
 import { getApiBase } from "./api";
 import { executeDeviceTool, isDeviceToolError } from "./deviceExecutor";
-import { supportedDeviceTools } from "./deviceContract";
+import { DEVICE_CONTRACT_CAPABILITY, supportedDeviceTools } from "./deviceContract";
 
 /**
  * Nomes internos que o Desktop também executa, fora do contrato (o LLM não os recebe;
@@ -20,7 +20,11 @@ export const HOST_EXTRA_TOOLS = [
  * (shared/tools/device-tools.json, desktop != "missing") e os nomes internos acima.
  * Antes a lista era escrita à mão e anunciava ferramentas que o Desktop não tinha.
  */
-export const HOST_CAPABILITIES: readonly string[] = [...supportedDeviceTools(), ...HOST_EXTRA_TOOLS];
+export const HOST_CAPABILITIES: readonly string[] = [
+  ...supportedDeviceTools(),
+  ...HOST_EXTRA_TOOLS,
+  DEVICE_CONTRACT_CAPABILITY,
+];
 
 export interface HostConfig {
   apiBaseUrl: string;

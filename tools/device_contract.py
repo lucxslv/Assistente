@@ -22,6 +22,15 @@ CONTRACT_PATH = Path(__file__).resolve().parents[1] / "shared" / "tools" / "devi
 RISK_LEVELS = ("low", "medium", "high", "critical")
 DESKTOP_SUPPORT = ("full", "partial", "missing")
 
+# Marcador que o Desktop anuncia nas capacidades quando a lista segue o contrato.
+# Só hosts com ele são filtrados pela nuvem (os antigos omitiam ferramentas que
+# executavam, ex.: run_command na 1.0.2).
+CONTRACT_CAPABILITY_PREFIX = "device-contract:v"
+
+
+def host_follows_contract(capabilities: list[str] | None) -> bool:
+    return any(str(c).startswith(CONTRACT_CAPABILITY_PREFIX) for c in capabilities or [])
+
 
 @lru_cache(maxsize=1)
 def load_device_contract() -> dict[str, Any]:

@@ -124,7 +124,11 @@ class RemoteHostExecutor:
 
         # O host anuncia o que executa (contrato shared/tools/device-tools.json). Sem
         # isso, a call ia para a fila e só voltava como erro depois da ida e volta.
-        if host.capabilities and call.name not in host.capabilities:
+        # Só para hosts que seguem o contrato: a lista escrita à mão das versões
+        # antigas omitia ferramentas que elas executavam (run_command na 1.0.2).
+        from tools.device_contract import host_follows_contract
+
+        if host_follows_contract(host.capabilities) and call.name not in host.capabilities:
             return ToolResult(
                 call_id=call.call_id,
                 status="unavailable",

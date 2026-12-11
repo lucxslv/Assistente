@@ -30,7 +30,15 @@ export interface DeviceToolContract {
 }
 
 // O JSON é validado no Python (tools/device_contract.py) e nos testes de cobertura.
-export const DEVICE_TOOLS: DeviceToolContract[] = (contract as unknown as { tools: DeviceToolContract[] }).tools;
+const CONTRACT = contract as unknown as { version: number; tools: DeviceToolContract[] };
+export const DEVICE_TOOLS: DeviceToolContract[] = CONTRACT.tools;
+
+/**
+ * Anunciado junto com as capacidades: diz à nuvem que esta lista segue o contrato e
+ * pode ser usada para recusar ferramentas. Hosts antigos (lista escrita à mão, sem
+ * este marcador) não são filtrados — a lista deles omitia ferramentas que executavam.
+ */
+export const DEVICE_CONTRACT_CAPABILITY = `device-contract:v${CONTRACT.version}`;
 
 const BY_NAME = new Map(DEVICE_TOOLS.map((tool) => [tool.name, tool]));
 

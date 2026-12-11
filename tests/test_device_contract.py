@@ -66,7 +66,8 @@ def test_desktop_support_flag_matches_the_executor(tool):
 
 
 def test_host_advertises_contract_tools_plus_handled_extras():
-    assert "[...supportedDeviceTools(), ...HOST_EXTRA_TOOLS]" in HOST
+    assert "...supportedDeviceTools()," in HOST and "...HOST_EXTRA_TOOLS," in HOST
+    assert "DEVICE_CONTRACT_CAPABILITY," in HOST  # marcador: esta lista segue o contrato
     extras = re.search(r"HOST_EXTRA_TOOLS = \[(.*?)\] as const", HOST, re.S).group(1)
     names = {t["name"] for t in device_tools()}
     for extra in re.findall(r'"([a-z_]+)"', extras):
@@ -110,9 +111,39 @@ def _executor(capabilities):
     return RemoteHostExecutor(lambda: pool, sleep_func=instant), conn
 
 
+MARKER = "device-contract:v1"
+
+# Lista anunciada pelo Desktop 1.0.2 (escrita à mão, sem marcador): omitia run_command,
+# que o executor dela tratava como apelido de execute_command.
+DESKTOP_1_0_2 = [
+    "list_directory", "read_file", "write_file", "replace_in_file", "create_folder", "execute_command",
+    "create_local_directory", "system_power_action", "set_system_volume", "take_screenshot",
+    "get_process_list", "list_local_directory", "read_local_file", "open_path_or_app",
+    "manage_application", "toggle_mute", "send_media_key", "send_media_control", "lock_workstation",
+    "minimize_all_windows", "get_local_ip", "start_background_process", "get_background_process_logs",
+    "list_background_processes", "kill_background_process", "play_music", "pause_music",
+    "resume_music", "stop_music", "set_volume",
+]
+
+
+@pytest.mark.asyncio
+async def test_legacy_host_without_marker_keeps_working_with_run_command():
+    """Revisão do PR #13: o 1.0.2 executa run_command, mas não o anunciava."""
+    executor, conn = _executor(DESKTOP_1_0_2)
+    result = await executor.execute(ToolCall(call_id="c1", name="run_command", arguments={"command": "dir"}), user_id="u1")
+    assert result.status == "success"
+    conn.execute.assert_called()
+
+
+def test_desktop_marker_matches_the_contract_version():
+    contract_ts = (ROOT / "desktop/src/services/deviceContract.ts").read_text(encoding="utf-8")
+    assert "`device-contract:v${CONTRACT.version}`" in contract_ts
+    assert load_device_contract()["version"] == 1 and MARKER == f"device-contract:v{load_device_contract()['version']}"
+
+
 @pytest.mark.asyncio
 async def test_cloud_refuses_tools_the_host_does_not_support():
-    executor, conn = _executor(["list_directory", "read_file"])
+    executor, conn = _executor(["list_directory", "read_file", MARKER])
     result = await executor.execute(ToolCall(call_id="c1", name="press_key", arguments={"key": "enter"}), user_id="u1")
     assert result.status == "unavailable" and result.error_type == "unsupported_on_host"
     assert "PC do Lucas" in result.output
@@ -121,7 +152,7 @@ async def test_cloud_refuses_tools_the_host_does_not_support():
 
 @pytest.mark.asyncio
 async def test_cloud_sends_supported_tools_and_old_hosts_without_list():
-    for caps in (["list_directory"], []):
+    for caps in (["list_directory", MARKER], ["list_directory"], []):
         executor, conn = _executor(caps)
         result = await executor.execute(ToolCall(call_id="c1", name="list_directory", arguments={}), user_id="u1")
         assert result.status == "success"
