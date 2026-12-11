@@ -88,6 +88,7 @@ async def ensure_chat_persistence_schema(pool: asyncpg.Pool) -> None:
                 ALTER TABLE public.chat_sessions ADD COLUMN IF NOT EXISTS is_archived BOOLEAN NOT NULL DEFAULT FALSE;
                 ALTER TABLE public.chat_sessions ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ;
                 ALTER TABLE public.chat_sessions ADD COLUMN IF NOT EXISTS idempotency_key TEXT;
+                ALTER TABLE public.chat_sessions ADD COLUMN IF NOT EXISTS mode TEXT NOT NULL DEFAULT 'chat';
                 CREATE INDEX IF NOT EXISTS idx_chat_sessions_user_id ON public.chat_sessions(user_id);
                 CREATE INDEX IF NOT EXISTS idx_chat_sessions_updated_at ON public.chat_sessions(updated_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_chat_sessions_user_pinned ON public.chat_sessions(user_id, is_pinned DESC, updated_at DESC);

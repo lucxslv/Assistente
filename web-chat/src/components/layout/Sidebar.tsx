@@ -1,4 +1,4 @@
-﻿import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import {
   Plus,
   Search,
@@ -809,6 +809,14 @@ const SidebarThreadItem: React.FC<SidebarThreadItemProps> = ({
           <span className="truncate font-[450]" title={thread.name || 'Nova Conversa'}>
             {thread.name || 'Nova Conversa'}
           </span>
+          {thread.mode === 'work' && (
+            <span
+              className="shrink-0 h-[18px] px-1.5 flex items-center rounded-[5px] border border-white/[0.12] text-[10px] font-mono uppercase tracking-wider text-white/50"
+              title="Sessão Work, criada no app desktop (execução autônoma)"
+            >
+              Work
+            </span>
+          )}
         </div>
 
         {/* Ações no desktop (hover / foco de teclado) */}

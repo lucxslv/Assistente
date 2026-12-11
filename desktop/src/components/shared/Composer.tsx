@@ -15,6 +15,9 @@ import { MessageAttachment } from "../../types";
 import { executeDeviceTool } from "../../services/deviceExecutor";
 import { toast } from "../../services/toast";
 
+/** Evento global para focar o campo de mensagem (atalhos, troca de conversa). */
+export const FOCUS_COMPOSER_EVENT = "charlie:focus-composer";
+
 export interface ComposerSendExtra {
   images?: Array<{ mime_type: string; data: string }>;
   attachments?: MessageAttachment[];
@@ -35,8 +38,11 @@ interface ComposerProps {
   onSend: (text: string, extra?: ComposerSendExtra) => void;
   onStop?: () => void;
   isLoading: boolean;
-  voiceActive: boolean;
-  onToggleVoice: () => void;
+  /** Sem `onToggleVoice` o botão de voz não aparece (o modo Work não fala respostas). */
+  voiceActive?: boolean;
+  onToggleVoice?: () => void;
+  /** Texto de ajuda do campo; cada modo tem o seu. */
+  placeholder?: string;
   variant?: "hero" | "dock";
   textareaRef?: React.RefObject<HTMLTextAreaElement | null>;
 }
@@ -63,7 +69,7 @@ const formatSize = (bytes: number) =>
   bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
 /**
- * Composer único do chat (antes duplicado no estado vazio e no rodapé).
+ * Campo de mensagem compartilhado pelos modos Chat e Work (layout comum).
  * - O campo continua editável enquanto o Charlie responde (só o envio é bloqueado).
  * - Imagens viram entrada multimodal; arquivos de texto têm o conteúdo anexado de verdade.
  * - Menu "+" fecha com Esc ou clique fora; arrastar e soltar não pisca ao passar por filhos.
@@ -74,8 +80,9 @@ export const Composer: React.FC<ComposerProps> = ({
   onSend,
   onStop,
   isLoading,
-  voiceActive,
+  voiceActive = false,
   onToggleVoice,
+  placeholder = "Pergunte, peça uma ação ou arraste um arquivo…",
   variant = "dock",
   textareaRef: externalRef,
 }) => {
@@ -84,6 +91,12 @@ export const Composer: React.FC<ComposerProps> = ({
   const [dragDepth, setDragDepth] = useState(0);
   const internalRef = useRef<HTMLTextAreaElement>(null);
   const textareaRef = externalRef ?? internalRef;
+
+  useEffect(() => {
+    const focus = () => textareaRef.current?.focus();
+    window.addEventListener(FOCUS_COMPOSER_EVENT, focus);
+    return () => window.removeEventListener(FOCUS_COMPOSER_EVENT, focus);
+  }, [textareaRef]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const isHero = variant === "hero";
@@ -309,7 +322,7 @@ export const Composer: React.FC<ComposerProps> = ({
         onKeyDown={handleKeyDown}
         onPaste={handlePaste}
         placeholder={
-          isLoading ? "O Charlie está respondendo — você já pode escrever a próxima…" : "Pergunte, peça uma ação ou arraste um arquivo…"
+          isLoading ? "O Charlie está respondendo — você já pode escrever a próxima…" : placeholder
         }
         aria-label="Mensagem para o Charlie"
         className={`selectable block w-full bg-transparent resize-none outline-none text-[var(--text-primary)] placeholder:text-white/30 leading-relaxed ${
@@ -392,6 +405,7 @@ export const Composer: React.FC<ComposerProps> = ({
           >
             <Paperclip className="w-3.5 h-3.5" />
           </button>
+          {onToggleVoice && (
           <button
             type="button"
             onClick={onToggleVoice}
@@ -406,6 +420,7 @@ export const Composer: React.FC<ComposerProps> = ({
             {voiceActive ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
             <span className="text-[11.5px] hidden sm:inline">{voiceActive ? "Voz" : "Texto"}</span>
           </button>
+          )}
         </div>
 
         <div className="flex items-center gap-2">

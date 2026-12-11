@@ -115,4 +115,7 @@ def test_app_restarts_host_when_authenticated_user_changes():
     source = (root / "desktop/src/App.tsx").read_text(encoding="utf-8")
 
     assert "stopDeviceHeartbeat" in source
-    assert "}, [currentUser?.id]);" in source
+    # O efeito do heartbeat reinicia quando o id do usuário autenticado muda
+    # (o usuário vem do appStore: `const user = useApp((s) => s.user)`).
+    assert "startDeviceHeartbeat(" in source
+    assert "}, [user?.id]);" in source

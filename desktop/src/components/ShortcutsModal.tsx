@@ -42,8 +42,28 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ isOpen, onClose 
       category: "navigation",
     },
     {
+      keys: ["Ctrl", "1"],
+      description: "Ir para o Chat (conversa direta)",
+      category: "navigation",
+    },
+    {
+      keys: ["Ctrl", "2"],
+      description: "Ir para o Work (execução autônoma com aprovação de ações)",
+      category: "navigation",
+    },
+    {
       keys: ["Ctrl", "N"],
-      description: "Criar uma Nova Conversa limpa",
+      description: "Nova conversa no modo atual",
+      category: "navigation",
+    },
+    {
+      keys: ["Ctrl", "K"],
+      description: "Paleta de comandos",
+      category: "navigation",
+    },
+    {
+      keys: ["Ctrl", "B"],
+      description: "Mostrar ou ocultar o painel de contexto do Work",
       category: "navigation",
     },
     {
@@ -75,12 +95,17 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ isOpen, onClose 
     },
     {
       keys: ["Ctrl", "L"],
-      description: "Limpar histórico da conversa ativa",
+      description: "Limpar as mensagens da tela (pode desfazer)",
       category: "composer",
     },
     {
-      keys: ["Ctrl", "M"],
-      description: "Alternar modo de voz (Respostas faladas vs. Silencioso)",
+      keys: ["Esc"],
+      description: "Interromper a resposta ou execução em andamento (no campo de mensagem)",
+      category: "composer",
+    },
+    {
+      keys: ["Ctrl", "Shift", "M"],
+      description: "Parear o celular",
       category: "composer",
     },
     {

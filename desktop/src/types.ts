@@ -1,8 +1,21 @@
+/** Modo de trabalho da área principal e de cada conversa. */
+export type Mode = "chat" | "work";
+
+/**
+ * Fase visível do modo Work, derivada do estado do agente e do streaming:
+ * idle → thinking → executing → (awaiting_approval) → idle.
+ */
+export type WorkPhase = "idle" | "thinking" | "executing" | "awaiting_approval";
+
 export interface Thread {
   id: string;
   name: string;
   createdAt: string | null;
   updatedAt: string | null;
+  /** Conversas antigas (sem o campo) são tratadas como "chat". */
+  mode?: Mode;
+  is_pinned?: boolean;
+  is_archived?: boolean;
 }
 
 export interface ToolCallInfo {
@@ -179,20 +192,6 @@ export interface AgentTask {
   completedAt?: string;
 }
 
-export interface AgentSession {
-  id: string;
-  goal: string;
-  project?: string;
-  status: AgentStatus;
-  progress: number; // 0 to 100
-  currentTaskId?: string;
-  tasks: AgentTask[];
-  startedAt: string;
-  updatedAt: string;
-  summary?: string;
-  /** Avisos do servidor que mudam o resultado (plano reserva, ambiente com problema). */
-  warnings?: string[];
-}
 
 // ==========================================
 // Charlie Agent Workspace 1.0 Data Models
@@ -367,6 +366,10 @@ export interface AgentSession {
   startedAt: string;
   updatedAt: string;
   summary?: string;
+  /** Avisos do servidor que mudam o resultado (plano reserva, ambiente com problema). */
+  warnings?: string[];
+  /** Conversa (thread) do modo Work à qual esta sessão pertence. */
+  threadId?: string;
   // Agent Workspace 1.0 properties
   artifacts: AgentArtifact[];
   terminals: AgentTerminal[];

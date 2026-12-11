@@ -80,6 +80,8 @@ export interface Thread {
   isArchived?: boolean;
   pinnedAt?: string | null;
   archivedAt?: string | null;
+  /** Modo da conversa no app desktop: "work" = sessão de execução autônoma. */
+  mode?: 'chat' | 'work';
 }
 
 export type ConnectionStatus = 'online' | 'offline' | 'connecting' | 'error';

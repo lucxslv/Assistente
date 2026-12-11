@@ -57,3 +57,7 @@ worktrees/
 
 # Dados de execução do agente (lições aprendidas)
 agent_experience_lessons.json
+
+# Claude Code: configuração local (as skills em .claude/skills são versionadas)
+.claude/launch.json
+.claude/settings.local.json
