@@ -73,6 +73,7 @@ export async function openPanelWindow() {
   panelActions.setDetached(true);
   // Fechar a janela devolve o painel ao app, com o que foi escolhido lá (pasta, ferramenta).
   w.once("tauri://destroyed", () => {
+    // O shell desta janela é encerrado pelo Rust (pty::kill_owned_by); o da principal segue vivo.
     panelActions.reloadSavedPrefs();
     panelActions.setDetached(false);
   });

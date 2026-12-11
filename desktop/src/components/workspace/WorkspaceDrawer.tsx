@@ -268,11 +268,13 @@ const PanelRail: React.FC<{ dock: PanelDock; float: PanelRect | null }> = ({ doc
 /* ───────────────────────── painel ───────────────────────── */
 
 const FLOAT_DEFAULT = { width: 460, height: 560 };
+/** A conversa nunca fica mais estreita que isso ao lado do painel. */
+const CHAT_MIN_WIDTH = 380;
 
 /**
  * Painel de workspace nos dois modos. Fica fechado no Chat até o usuário pedir; no Work abre
  * sozinho em eventos relevantes (ver usePanelAutoOpen). Posições: direita/esquerda (divide o
- * espaço com a conversa, que nunca fica com menos de 380px; abaixo de 768px vira gaveta),
+ * espaço com a conversa, que nunca fica com menos de 380px; sem esse espaço na área principal vira gaveta),
  * embaixo, flutuante, expandido (ocupa a área toda), minimizado (faixa de ícones) ou numa
  * janela própria (services/panelWindow).
  */
@@ -292,6 +294,18 @@ export const WorkspaceDrawer: React.FC = () => {
   const [live, setLive] = useState<number | null>(null);
   const [liveFloat, setLiveFloat] = useState<PanelRect | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
+  // Largura da área principal (conversa + painel). A tela inteira não serve: a barra lateral
+  // come parte dela, e com a janela no mínimo a conversa ficaria abaixo de 380px.
+  const [areaWidth, setAreaWidth] = useState(Infinity);
+  const sideDocked = open && !detached && !minimized && !expanded && (dock === "right" || dock === "left");
+  useLayoutEffect(() => {
+    const parent = sideDocked ? boxRef.current?.parentElement : null;
+    if (!parent) return;
+    setAreaWidth(parent.clientWidth);
+    const ro = new ResizeObserver(() => setAreaWidth(parent.clientWidth));
+    ro.observe(parent);
+    return () => ro.disconnect();
+  }, [sideDocked]);
 
   // Primeira vez flutuante: canto superior direito da área da conversa.
   useLayoutEffect(() => {
@@ -411,17 +425,21 @@ export const WorkspaceDrawer: React.FC = () => {
     );
   }
 
-  // Direita ou esquerda: divide o espaço; abaixo de 768px vira gaveta sobreposta.
+  // Direita ou esquerda: divide o espaço enquanto sobram 380px para a conversa; senão vira gaveta sobreposta.
   const w = live ?? width;
   const left = dock === "left";
+  const overlay = areaWidth < PANEL_MIN_WIDTH + CHAT_MIN_WIDTH;
   return (
     <div
       ref={boxRef}
       style={{ "--panel-w": `${w}px` } as React.CSSProperties}
-      className={`shrink-0 h-full bg-[#0f0f10] absolute top-0 bottom-0 z-40 w-[min(var(--panel-w),92%)] md:relative md:z-auto md:shadow-none md:w-[min(var(--panel-w),max(320px,calc(100%_-_380px)))] animate-fade-in ${
-        left
-          ? "left-0 border-r border-[var(--hairline)] shadow-[24px_0_48px_-24px_rgba(0,0,0,0.85)]"
-          : "right-0 border-l border-[var(--hairline)] shadow-[-24px_0_48px_-24px_rgba(0,0,0,0.85)]"
+      data-overlay={overlay || undefined}
+      className={`shrink-0 h-full bg-[#0f0f10] animate-fade-in ${left ? "border-r" : "border-l"} border-[var(--hairline)] ${
+        overlay
+          ? `absolute top-0 bottom-0 z-40 w-[min(var(--panel-w),92%)] ${
+              left ? "left-0 shadow-[24px_0_48px_-24px_rgba(0,0,0,0.85)]" : "right-0 shadow-[-24px_0_48px_-24px_rgba(0,0,0,0.85)]"
+            }`
+          : "relative w-[min(var(--panel-w),calc(100%_-_380px))]"
       }`}
     >
       <ResizeHandle

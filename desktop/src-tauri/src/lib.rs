@@ -1216,6 +1216,10 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            // Janela destruída (ex.: a janela própria do painel): encerra os terminais que ela abriu.
+            if let WindowEvent::Destroyed = event {
+                pty::kill_owned_by(window.label());
+            }
             if window.label() == "spotlight" {
                 // Ao perder foco (blur), fecha a mini paleta instantaneamente
                 if let WindowEvent::Focused(false) = event {
