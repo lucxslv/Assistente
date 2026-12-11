@@ -5,17 +5,22 @@
 //! aprovação); o PTY não é exposto ao executor de ferramentas.
 //!
 //! Saída: eventos `pty://data` ({ id, data }) e `pty://exit` ({ id, code }).
+//!
+//! Cada sessão pertence à janela que a abriu: quando ela é destruída (por exemplo a janela
+//! própria do painel), `kill_owned_by` encerra os shells dela.
 
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::{Mutex, OnceLock};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, WebviewWindow};
 
 const MAX_SESSIONS: usize = 8;
 
 struct PtySession {
+    /// Rótulo da janela que abriu a sessão.
+    owner: String,
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
     child: Box<dyn Child + Send + Sync>,
@@ -88,7 +93,7 @@ fn next_id() -> String {
 }
 
 #[tauri::command]
-pub fn pty_spawn(app: AppHandle, cwd: Option<String>, cols: Option<u16>, rows: Option<u16>) -> Result<PtyInfo, String> {
+pub fn pty_spawn(app: AppHandle, window: WebviewWindow, cwd: Option<String>, cols: Option<u16>, rows: Option<u16>) -> Result<PtyInfo, String> {
     if sessions().lock().map_err(|_| "PTY indisponível")?.len() >= MAX_SESSIONS {
         return Err(format!("Limite de {} terminais abertos.", MAX_SESSIONS));
     }
@@ -117,10 +122,18 @@ pub fn pty_spawn(app: AppHandle, cwd: Option<String>, cols: Option<u16>, rows: O
     let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
 
     let id = next_id();
-    sessions()
-        .lock()
-        .map_err(|_| "PTY indisponível")?
-        .insert(id.clone(), PtySession { master: pair.master, writer, child });
+    let owner = window.label().to_string();
+    {
+        let mut map = sessions().lock().map_err(|_| "PTY indisponível")?;
+        map.insert(id.clone(), PtySession { owner, master: pair.master, writer, child });
+        // A janela pode ter fechado enquanto o shell subia: aí `kill_owned_by` já rodou sem
+        // ver esta sessão. Uma janela destruída responde erro, então o shell é encerrado aqui.
+        if window.is_visible().is_err() {
+            if let Some(s) = map.get_mut(&id) {
+                let _ = s.child.kill();
+            }
+        }
+    }
 
     let reader_id = id.clone();
     std::thread::spawn(move || {
@@ -176,6 +189,15 @@ pub fn pty_kill(id: String) -> Result<(), String> {
         let _ = s.child.kill();
     }
     Ok(())
+}
+
+/// Encerra os shells abertos pela janela `label` (chamado quando ela é destruída).
+pub fn kill_owned_by(label: &str) {
+    if let Ok(mut map) = sessions().lock() {
+        for s in map.values_mut().filter(|s| s.owner == label) {
+            let _ = s.child.kill();
+        }
+    }
 }
 
 #[cfg(test)]

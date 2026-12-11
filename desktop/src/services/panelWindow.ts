@@ -15,19 +15,7 @@ const EV = {
   draft: "workspace://draft",
   focusStep: "workspace://focus-step",
   tool: "workspace://tool",
-  pty: "workspace://pty",
 } as const;
-
-/** Shell interativo aberto pela janela do painel; a principal o encerra quando ela fecha. */
-let panelWindowPty: string | null = null;
-
-async function killPanelWindowPty() {
-  const id = panelWindowPty;
-  panelWindowPty = null;
-  if (!id) return;
-  const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("pty_kill", { id }).catch(() => {});
-}
 
 export type PanelSnapshot = Pick<WorkspaceState, "mode" | "activeThreadId" | "messages" | "isStreaming" | "threads">;
 
@@ -85,8 +73,7 @@ export async function openPanelWindow() {
   panelActions.setDetached(true);
   // Fechar a janela devolve o painel ao app, com o que foi escolhido lá (pasta, ferramenta).
   w.once("tauri://destroyed", () => {
-    // O terminal da janela principal segue vivo (volta com o painel); o da janela fechada não.
-    killPanelWindowPty();
+    // O shell desta janela é encerrado pelo Rust (pty::kill_owned_by); o da principal segue vivo.
     panelActions.reloadSavedPrefs();
     panelActions.setDetached(false);
   });
@@ -140,9 +127,6 @@ export function startPanelHost(): () => void {
         await getCurrentWindow().setFocus().catch(() => {});
         window.dispatchEvent(new Event("charlie:focus-composer"));
       }),
-      listen<string>(EV.pty, (e) => {
-        panelWindowPty = e.payload;
-      }),
       listen<string>(EV.focusStep, async (e) => {
         const { getCurrentWindow } = await import("@tauri-apps/api/window");
         await getCurrentWindow().setFocus().catch(() => {});
@@ -185,11 +169,6 @@ export function startPanelClient(): () => void {
     alive = false;
     offs.forEach((f) => f());
   };
-}
-
-/** Na janela do painel: avisa a principal do shell aberto aqui (um por vez; reiniciar troca o id). */
-export function reportPanelWindowPty(id: string) {
-  emit(EV.pty, id).catch(() => {});
 }
 
 /** Texto para o campo de mensagem: na janela do painel vai para a principal. */
