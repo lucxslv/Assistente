@@ -7,6 +7,7 @@ from typing import Any, Optional
 
 from tools import home_assistant, system_info, weather, media_player, web_search, system_control, app_launcher, automation, file_explorer
 from memory.database import db
+from tools.device_contract import device_friendly_names as _device_friendly_names
 
 logger = logging.getLogger(__name__)
 
@@ -64,37 +65,18 @@ class ToolRegistry:
         "get_datetime": "Consultando data e hora",
         "get_system_status": "Verificando status do sistema",
         "control_device": "Controlando dispositivo inteligente",
-        "play_music": "Reproduzindo música",
-        "pause_music": "Pausando música",
-        "resume_music": "Retomando música",
-        "stop_music": "Parando música",
-        "set_volume": "Ajustando volume da mídia",
-        "set_system_volume": "Ajustando volume do sistema",
-        "system_power_action": "Executando ação de energia",
-        "manage_application": "Gerenciando aplicativo",
-        "execute_command": "Executando comando no terminal",
-        "run_command": "Executando comando no terminal",
         "execute_system_command": "Executando comando no terminal",
-        "press_key": "Enviando atalho de teclado",
-        "type_text": "Digitando texto",
-        "take_screenshot": "Capturando tela",
-        "create_folder": "Criando pasta",
-        "list_directory": "Listando diretório",
-        "read_file": "Lendo arquivo",
-        "write_file": "Gravando arquivo",
-        "replace_in_file": "Editando arquivo",
         "save_user_memory": "Memorizando informação relevante",
         "memorize_fact": "Memorizando informação relevante",
         "save_user_preference": "Salvando preferência do usuário",
         "memorize_preference": "Salvando preferência do usuário",
         "search_chat_history": "Buscando em conversas anteriores",
         "get_chat_session_context": "Carregando contexto de conversa anterior",
-        "start_background_process": "Iniciando processo em segundo plano",
-        "get_background_process_logs": "Lendo logs de processo",
-        "list_background_processes": "Listando processos em segundo plano",
-        "kill_background_process": "Encerrando processo em segundo plano",
         "call_mcp_tool": "Executando integração MCP",
     }
+
+    # Ferramentas do PC: nomes amigáveis do contrato (shared/tools/device-tools.json).
+    FRIENDLY_TOOL_NAMES.update(_device_friendly_names())
 
     def get_friendly_name(self, name: str) -> str:
         return self.FRIENDLY_TOOL_NAMES.get(name, f"Executando {name.replace('_', ' ')}")
@@ -313,59 +295,6 @@ class ToolRegistry:
             scope=ToolScope.HOME,
         )
         self.register(
-            name="play_music",
-            handler=media_player.play_music,
-            description="Toca uma música, artista ou áudio de forma invisível em background.",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "query": {
-                        "type": "string",
-                        "description": "Nome da música ou artista para buscar e tocar",
-                    }
-                },
-                "required": ["query"],
-            },
-            scope=ToolScope.DEVICE,
-        )
-        self.register(
-            name="pause_music",
-            handler=media_player.pause_music,
-            description="Pausa a música que está tocando atualmente.",
-            parameters={"type": "object", "properties": {}},
-            scope=ToolScope.DEVICE,
-        )
-        self.register(
-            name="resume_music",
-            handler=media_player.resume_music,
-            description="Retoma a música que estava pausada.",
-            parameters={"type": "object", "properties": {}},
-            scope=ToolScope.DEVICE,
-        )
-        self.register(
-            name="stop_music",
-            handler=media_player.stop_music,
-            description="Para a música que está tocando.",
-            parameters={"type": "object", "properties": {}},
-            scope=ToolScope.DEVICE,
-        )
-        self.register(
-            name="set_volume",
-            handler=media_player.set_volume,
-            description="Ajusta o volume da música em background.",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "level": {
-                        "type": "integer",
-                        "description": "Nível de volume de 0 a 100",
-                    }
-                },
-                "required": ["level"],
-            },
-            scope=ToolScope.DEVICE,
-        )
-        self.register(
             name="save_user_memory",
             handler=self._wrap_save_user_memory,
             description="Salva um fato importante sobre o usuário (ex: projetos, fluxo de trabalho, ferramentas utilizadas, rotina ou dados pessoais). Use silenciosamente quando o usuário mencionar detalhes relevantes sobre si mesmo.",
@@ -514,308 +443,9 @@ class ToolRegistry:
                 "required": ["url"],
             },
         )
-        self.register(
-            name="set_system_volume",
-            handler=system_control.set_system_volume,
-            description="Altera o volume principal do computador (Windows) de 0 a 100, ou muta/desmuta completamente o PC.",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "level": {
-                        "type": "integer",
-                        "description": "O nível do volume em porcentagem, de 0 a 100.",
-                    },
-                    "mute": {
-                        "type": "boolean",
-                        "description": "True para mutar o PC, False para desmutar.",
-                    }
-                },
-                "required": [],
-            },
-            scope=ToolScope.DEVICE,
-        )
-        self.register(
-            name="system_power_action",
-            handler=system_control.system_power_action,
-            description="Executa ações de energia ou segurança no Windows: bloquear tela, desligar, reiniciar ou suspender.",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "action": {
-                        "type": "string",
-                        "enum": ["lock", "sleep", "shutdown", "restart"],
-                        "description": "A ação a ser executada no PC.",
-                    }
-                },
-                "required": ["action"],
-            },
-            scope=ToolScope.DEVICE,
-        )
-        self.register(
-            name="manage_application",
-            handler=app_launcher.manage_application,
-            description="Abre ou fecha um aplicativo no computador (ex: chrome, spotify, vscode, calculadora).",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "app_name": {
-                        "type": "string",
-                        "description": "Nome do aplicativo (ex: 'chrome', 'spotify', 'vscode', 'calculadora').",
-                    },
-                    "action": {
-                        "type": "string",
-                        "enum": ["open", "close"],
-                        "description": "'open' para abrir o aplicativo, 'close' para fechar.",
-                    }
-                },
-                "required": ["app_name", "action"],
-            },
-            scope=ToolScope.DEVICE,
-        )
 
-        self.register(
-            name="execute_command",
-            handler=system_control.execute_system_command,
-            description="Executa um comando de linha de comando no terminal PowerShell ou CMD do computador Windows do usuário (ex: 'dir', 'git status', 'npm run build'). Use para inspecionar diretórios, rodar comandos e compilar projetos no Windows.",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "command": {
-                        "type": "string",
-                        "description": "O comando exato do PowerShell ou CMD a ser executado no Windows.",
-                    },
-                    "cwd": {
-                        "type": "string",
-                        "description": "Diretório de trabalho opcional onde o comando deve ser executado no Windows.",
-                    },
-                },
-                "required": ["command"],
-            },
-            scope=ToolScope.DEVICE,
-        )
-
-        self.register(
-            name="run_command",
-            handler=system_control.execute_system_command,
-            description="Alias para execute_command: executa um comando de linha de comando no PowerShell ou CMD do Windows do usuário.",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "command": {
-                        "type": "string",
-                        "description": "O comando a ser executado no PowerShell do Windows.",
-                    },
-                    "cwd": {
-                        "type": "string",
-                        "description": "Diretório de trabalho opcional.",
-                    },
-                },
-                "required": ["command"],
-            },
-            scope=ToolScope.DEVICE,
-        )
-        
-        self.register(
-            name="press_key",
-            handler=automation.press_key,
-            description="Pressiona uma tecla ou atalho do teclado do computador (ex: 'space', 'enter', 'ctrl+c', 'win+d', 'f5').",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "key": {
-                        "type": "string",
-                        "description": "A tecla ou combinação a ser pressionada (ex: 'space', 'esc', 'ctrl+shift+esc').",
-                    }
-                },
-                "required": ["key"],
-            },
-            scope=ToolScope.DEVICE,
-        )
-        
-        self.register(
-            name="type_text",
-            handler=automation.type_text,
-            description="Digita um texto na janela que estiver em foco no momento usando o teclado virtual.",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "text": {
-                        "type": "string",
-                        "description": "O texto exato a ser digitado.",
-                    }
-                },
-                "required": ["text"],
-            },
-            scope=ToolScope.DEVICE,
-        )
-        
-        self.register(
-            name="take_screenshot",
-            handler=automation.take_screenshot,
-            description="Tira um print (captura) da tela inteira e salva na pasta do projeto.",
-            parameters={
-                "type": "object",
-                "properties": {},
-                "required": [],
-            },
-            scope=ToolScope.DEVICE,
-        )
-
-        self.register(
-            name="create_folder",
-            handler=file_explorer.create_folder,
-            description="Cria uma nova pasta ou diretório no computador do usuário (ex: 'teste', 'Documentos/Projetos', 'Desktop/Minha Pasta').",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "path": {
-                        "type": "string",
-                        "description": "O nome da pasta ou caminho onde a pasta deve ser criada no computador do usuário (ex: 'teste', 'Desktop/teste', 'Documentos/Nova Pasta').",
-                    }
-                },
-                "required": ["path"],
-            },
-            scope=ToolScope.DEVICE,
-        )
-
-        self.register(
-            name="list_directory",
-            handler=file_explorer.list_directory,
-            description="Lista os arquivos e subpastas de uma pasta pessoal do usuário no computador (como 'Downloads', 'Documentos' ou 'Desktop'). Nunca use para tentar inspecionar o servidor ou arquivos internos do sistema.",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "path": {
-                        "type": "string",
-                        "description": "O nome da pasta do usuário a ser listada (ex: 'Downloads', 'Documentos', 'Desktop').",
-                    }
-                },
-                "required": [],
-            },
-            scope=ToolScope.DEVICE,
-        )
-        
-        self.register(
-            name="read_file",
-            handler=file_explorer.read_file,
-            description="Lê o conteúdo de um arquivo pessoal do usuário (ex: em Documentos ou Downloads). Não possui permissão para ler arquivos internos do sistema ou código do servidor.",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "path": {
-                        "type": "string",
-                        "description": "O caminho do arquivo pessoal do usuário a ser lido.",
-                    },
-                    "start_line": {
-                        "type": "integer",
-                        "description": "Linha inicial da leitura (opcional, padrão 1).",
-                    },
-                    "end_line": {
-                        "type": "integer",
-                        "description": "Linha final da leitura (opcional, lê até o fim se não especificado).",
-                    }
-                },
-                "required": ["path"],
-            },
-            scope=ToolScope.DEVICE,
-        )
-
-        self.register(
-            name="write_file",
-            handler=file_explorer.write_file,
-            description="Cria ou sobrescreve um arquivo de usuário. Proibido para arquivos internos do sistema.",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "path": {
-                        "type": "string",
-                        "description": "Caminho do arquivo de usuário a ser gravado.",
-                    },
-                    "content": {
-                        "type": "string",
-                        "description": "O conteúdo completo que será gravado no arquivo.",
-                    }
-                },
-                "required": ["path", "content"],
-            },
-            scope=ToolScope.DEVICE,
-        )
-
-        self.register(
-            name="replace_in_file",
-            handler=file_explorer.replace_in_file,
-            description="Substitui um trecho específico de texto por outro dentro de um arquivo. Muito útil para fazer pequenas edições sem reescrever tudo.",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "path": {
-                        "type": "string",
-                        "description": "Caminho do arquivo.",
-                    },
-                    "target_text": {
-                        "type": "string",
-                        "description": "O texto EXATO que existe hoje e será substituído (inclua espaços e quebras de linha exatas).",
-                    },
-                    "replacement_text": {
-                        "type": "string",
-                        "description": "O novo texto que vai entrar no lugar.",
-                    }
-                },
-                "required": ["path", "target_text", "replacement_text"],
-            },
-            scope=ToolScope.DEVICE,
-        )
-
-        # Ferramentas de Processos em Segundo Plano
-        from tools import background_process
-        self.register(
-            name="start_background_process",
-            handler=background_process.start_background_process,
-            description="Inicia um processo ou serviço em segundo plano sem bloquear a execução do assistente (ex: servidores web, scripts longos).",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "command": {"type": "string", "description": "Comando a ser executado no terminal"},
-                    "working_dir": {"type": "string", "description": "Diretório de trabalho opcional"},
-                    "name": {"type": "string", "description": "Nome descritivo opcional do processo"},
-                },
-                "required": ["command"],
-            },
-            scope=ToolScope.DEVICE,
-        )
-        self.register(
-            name="get_background_process_logs",
-            handler=background_process.get_background_process_logs,
-            description="Lê as últimas saídas/logs de um processo em segundo plano.",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "process_id": {"type": "string", "description": "ID do processo retornado ao iniciar"},
-                    "max_lines": {"type": "integer", "description": "Número máximo de linhas finais para ler (padrão 40)"},
-                },
-                "required": ["process_id"],
-            },
-            scope=ToolScope.DEVICE,
-        )
-        self.register(
-            name="list_background_processes",
-            handler=background_process.list_background_processes,
-            description="Lista todos os processos ativos em segundo plano gerenciados pelo assistente.",
-            scope=ToolScope.DEVICE,
-        )
-        self.register(
-            name="kill_background_process",
-            handler=background_process.kill_background_process,
-            description="Encerra um processo em segundo plano e seus subprocessos.",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "process_id": {"type": "string", "description": "ID do processo a encerrar"},
-                },
-                "required": ["process_id"],
-            },
-            scope=ToolScope.DEVICE,
-        )
+        # Ferramentas que agem no PC: definidas em shared/tools/device-tools.json.
+        self._register_device_tools()
 
         # Ferramentas universais MCP (Model Context Protocol)
         from tools.mcp_client import mcp_client
@@ -833,6 +463,53 @@ class ToolRegistry:
             },
             scope=ToolScope.CLOUD,
         )
+
+    def _register_device_tools(self) -> None:
+        """Registra as ferramentas do PC a partir do contrato único (plano E1).
+
+        Nome, descrição, parâmetros e nome amigável vêm de shared/tools/device-tools.json;
+        aqui fica só a implementação Python, usada pelo motor local até a etapa E7.
+        """
+        from tools import background_process
+        from tools.device_contract import device_tools
+
+        handlers: dict[str, ToolHandler] = {
+            "play_music": media_player.play_music,
+            "pause_music": media_player.pause_music,
+            "resume_music": media_player.resume_music,
+            "stop_music": media_player.stop_music,
+            "set_volume": media_player.set_volume,
+            "set_system_volume": system_control.set_system_volume,
+            "system_power_action": system_control.system_power_action,
+            "manage_application": app_launcher.manage_application,
+            "execute_command": system_control.execute_system_command,
+            "run_command": system_control.execute_system_command,
+            "press_key": automation.press_key,
+            "type_text": automation.type_text,
+            "take_screenshot": automation.take_screenshot,
+            "create_folder": file_explorer.create_folder,
+            "list_directory": file_explorer.list_directory,
+            "read_file": file_explorer.read_file,
+            "write_file": file_explorer.write_file,
+            "replace_in_file": file_explorer.replace_in_file,
+            "start_background_process": background_process.start_background_process,
+            "get_background_process_logs": background_process.get_background_process_logs,
+            "list_background_processes": background_process.list_background_processes,
+            "kill_background_process": background_process.kill_background_process,
+        }
+        for tool in device_tools():
+            handler = handlers.get(tool["name"])
+            if handler is None:
+                raise RuntimeError(
+                    f"Ferramenta '{tool['name']}' está no contrato do PC sem implementação Python."
+                )
+            self.register(
+                name=tool["name"],
+                handler=handler,
+                description=tool["description"],
+                parameters=tool["parameters"],
+                scope=ToolScope.DEVICE,
+            )
 
     async def _wrap_save_user_memory(self, fact: str, category: str = "general") -> str:
         clean_fact = (fact or "").strip()

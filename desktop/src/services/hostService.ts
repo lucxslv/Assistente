@@ -1,41 +1,26 @@
 import { getApiBase } from "./api";
 import { executeDeviceTool, isDeviceToolError } from "./deviceExecutor";
+import { supportedDeviceTools } from "./deviceContract";
 
-/** Capabilities supported by the Windows host */
-export const HOST_CAPABILITIES = [
-  "list_directory",
-  "read_file",
-  "write_file",
-  "replace_in_file",
-  "create_folder",
-  "execute_command",
-  "create_local_directory",
-  "system_power_action",
-  "set_system_volume",
-  "take_screenshot",
+/**
+ * Nomes internos que o Desktop também executa, fora do contrato (o LLM não os recebe;
+ * usados por apelidos e pelo controle remoto).
+ */
+export const HOST_EXTRA_TOOLS = [
   "get_process_list",
-  "list_local_directory",
-  "read_local_file",
   "open_path_or_app",
-  "manage_application",
   "toggle_mute",
   "send_media_key",
-  "send_media_control",
-  "lock_workstation",
   "minimize_all_windows",
-  "take_screenshot",
-  "get_local_ip",
-  // Background process family
-  "start_background_process",
-  "get_background_process_logs",
-  "list_background_processes",
-  "kill_background_process",
-  "play_music",
-  "pause_music",
-  "resume_music",
-  "stop_music",
-  "set_volume",
+  "lock_workstation",
 ] as const;
+
+/**
+ * O que este host anuncia: as ferramentas do contrato que ele executa
+ * (shared/tools/device-tools.json, desktop != "missing") e os nomes internos acima.
+ * Antes a lista era escrita à mão e anunciava ferramentas que o Desktop não tinha.
+ */
+export const HOST_CAPABILITIES: readonly string[] = [...supportedDeviceTools(), ...HOST_EXTRA_TOOLS];
 
 export interface HostConfig {
   apiBaseUrl: string;

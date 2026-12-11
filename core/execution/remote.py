@@ -121,6 +121,21 @@ class RemoteHostExecutor:
         else:
             host = hosts[0]
         host_id = host.host_id
+
+        # O host anuncia o que executa (contrato shared/tools/device-tools.json). Sem
+        # isso, a call ia para a fila e só voltava como erro depois da ida e volta.
+        if host.capabilities and call.name not in host.capabilities:
+            return ToolResult(
+                call_id=call.call_id,
+                status="unavailable",
+                output=(
+                    f"O Charlie Desktop em '{host.name}' não executa '{call.name}'. "
+                    "Atualize o app ou use outra forma de fazer isso."
+                ),
+                host_id=host_id,
+                error_type="unsupported_on_host",
+                is_recoverable=False,
+            )
         
         # 3. Insere call na fila com status queued
         call_id = call.call_id or f"call_{uuid.uuid4().hex[:8]}"
