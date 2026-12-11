@@ -690,6 +690,52 @@ class AgentRuntimeStore {
   }
 
   /**
+   * Cria uma sessão só de registro para um turno do Work. Quem executa é o
+   * servidor (stream do chat); o workBridge espelha os passos aqui. Não
+   * decompõe o objetivo, não sincroniza com /agent/goal e não dispara o loop
+   * autônomo local, para não haver ações locais paralelas ao stream.
+   */
+  private startPassiveSession(goal: string, project: string) {
+    const sessionId = `session_${Date.now()}`;
+    const now = new Date().toISOString();
+    this.session = {
+      id: sessionId,
+      goal,
+      project,
+      status: "running",
+      progress: 0,
+      currentTaskId: `${sessionId}_turn`,
+      tasks: [
+        {
+          id: `${sessionId}_turn`,
+          title: goal.length > 80 ? `${goal.slice(0, 77)}…` : goal,
+          status: "running",
+          dependencies: [],
+          attempts: 1,
+          maxAttempts: 1,
+          startedAt: now,
+        },
+      ],
+      startedAt: now,
+      updatedAt: now,
+      artifacts: [],
+      terminals: [],
+      files: [],
+      changes: [],
+      changeSets: [],
+      backgroundTasks: [],
+      uploads: [],
+      media: [],
+      subagents: [],
+      evidence: [],
+    };
+    this.failureMemory.clear();
+    this.addLog("SYSTEM", `Nova sessão Work: [${goal}]`);
+    this.emitEvent("agent.started", { sessionId, goal, project });
+    this.notify();
+  }
+
+  /**
    * Garante a inicialização ou atualização da sessão atrelada à conversa em tempo real.
    * Preserva arquivos e artefatos previamente descobertos na conversa.
    */
@@ -700,7 +746,7 @@ class AgentRuntimeStore {
     const prevArtifacts = sameThread ? this.session?.artifacts || [] : [];
     const prevChanges = sameThread ? this.session?.changes || [] : [];
     const prevTerminals = sameThread ? this.session?.terminals || [] : [];
-    this.startGoal(goal, project);
+    this.startPassiveSession(goal, project);
 
     if (this.session) {
       if (threadId) this.session.threadId = threadId;
