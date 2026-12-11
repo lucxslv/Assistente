@@ -4,6 +4,7 @@ import "@xterm/xterm/css/xterm.css";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { isTauriApp } from "../../services/git";
+import { isPanelWindow, reportPanelWindowPty } from "../../services/panelWindow";
 
 /**
  * Terminal interativo (PTY) do painel. Vive fora do React: trocar de ferramenta ou
@@ -125,6 +126,8 @@ class PtyTerminal {
       const info = await invoke<PtyInfo>("pty_spawn", { cwd, cols: term.cols, rows: term.rows });
       this.id = info.id;
       this.info = info;
+      // Na janela própria do painel: a principal encerra este shell quando a janela fechar.
+      if (isPanelWindow()) reportPanelWindowPty(info.id);
     } catch (e: any) {
       this.error = String(e?.message || e);
       term.write(`\x1b[31m${this.error}\x1b[0m\r\n`);
