@@ -131,6 +131,12 @@ def _llm_info() -> dict[str, Any]:
     }
 
 
+def _device_executor_mode() -> str:
+    from core.execution.transport import device_executor_mode
+
+    return device_executor_mode()
+
+
 def _runtime_info() -> dict[str, Any]:
     return {
         "mode": config.runtime_mode,
@@ -140,6 +146,7 @@ def _runtime_info() -> dict[str, Any]:
         "charlie_env": os.getenv("CHARLIE_ENV"),
         "charlie_runtime_mode": os.getenv("CHARLIE_RUNTIME_MODE"),
         "auto_approve": os.getenv("CHARLIE_AUTO_APPROVE") == "1",
+        "device_executor": _device_executor_mode(),
         "dotenv_present": (BASE_DIR / ".env").exists(),
     }
 
@@ -259,6 +266,10 @@ def _warnings(report: dict[str, Any]) -> list[dict[str, str]]:
         add("warning", "database_missing",
             "Sem DATABASE_URL: as sessões de login ficam no banco, então um login feito pela nuvem "
             "não vale neste motor local e o app pede login de novo ao alternar entre os dois.")
+        if runtime["mode"] == "device" and runtime.get("device_executor") != "local":
+            add("warning", "device_executor_python",
+                "Sem DATABASE_URL o motor local não tem a fila: as ações no PC rodam pelas funções "
+                "Python, não pelo Charlie Desktop como nas outras máquinas.")
 
     loc = report["locale"]
     if loc.get("oem_codepage") and loc["oem_codepage"] != 65001:
@@ -307,6 +318,7 @@ def _fingerprint(report: dict[str, Any]) -> str:
         "python": report["code"]["python"].rsplit(".", 1)[0],
         "os": platform.system(),
         "mode": report["runtime"]["mode"],
+        "device_executor": report["runtime"].get("device_executor"),
         "provider": llm["provider"],
         "model": llm["configured_model"],
         "keys": sorted(p for p, ok in llm["keys_present"].items() if ok),
@@ -363,6 +375,8 @@ def format_report(report: dict[str, Any]) -> str:
     lines.append("")
     lines.append(f"Código       commit {code['commit'] or '?'} · Python {code['python']} · uv.lock {code['uv_lock'] or '-'}")
     lines.append(f"Sistema      {rt['platform']} · modo {rt['mode']}" + (" · .env ausente" if not rt["dotenv_present"] else ""))
+    if rt["mode"] == "device":
+        lines.append(f"Executor PC  {rt['device_executor']} (CHARLIE_DEVICE_EXECUTOR)")
     lines.append(
         f"Idioma       UI {loc.get('ui_language') or '?'} · ANSI {loc.get('ansi_codepage') or '?'} · OEM {loc.get('oem_codepage') or '?'}"
     )

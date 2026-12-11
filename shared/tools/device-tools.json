@@ -1,5 +1,5 @@
 {
-  "$comment": "Contrato único das ferramentas que agem no PC do usuário (escopo DEVICE). Fonte da verdade para o LLM (tools/registry.py), para o risco (brain/agent/governance.py) e para o executor do Desktop (hostService.ts / deviceExecutor.ts). Plano: docs/plans/2026-12-10-executor-unico.md (E1).",
+  "$comment": "Contrato único das ferramentas que agem no PC do usuário (escopo DEVICE). Fonte da verdade para o LLM (tools/registry.py), para o risco (brain/agent/governance.py) e para o executor do Desktop (hostService.ts / deviceExecutor.ts). Plano: docs/plans/2026-12-10-executor-unico.md (E1). 'timeout_seconds' (opcional): quanto a nuvem/motor local espera o Desktop responder pela fila; sem ele, 15 s.",
   "version": 1,
   "tools": [
     {
@@ -19,7 +19,8 @@
           "query"
         ]
       },
-      "desktop": "full"
+      "desktop": "full",
+      "timeout_seconds": 120
     },
     {
       "name": "pause_music",
@@ -168,7 +169,8 @@
           "command"
         ]
       },
-      "desktop": "full"
+      "desktop": "full",
+      "timeout_seconds": 45
     },
     {
       "name": "run_command",
@@ -191,7 +193,8 @@
           "command"
         ]
       },
-      "desktop": "full"
+      "desktop": "full",
+      "timeout_seconds": 45
     },
     {
       "name": "press_key",
@@ -229,7 +232,8 @@
           "text"
         ]
       },
-      "desktop": "full"
+      "desktop": "full",
+      "timeout_seconds": 30
     },
     {
       "name": "take_screenshot",
@@ -384,7 +388,8 @@
           "command"
         ]
       },
-      "desktop": "full"
+      "desktop": "full",
+      "timeout_seconds": 30
     },
     {
       "name": "get_background_process_logs",

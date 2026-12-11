@@ -76,12 +76,18 @@ class RemoteHostExecutor:
     ) -> ToolResult:
         """Executa tool via fila Postgres e aguarda resultado.
 
+        A espera é o maior entre `timeout` e o `timeout_seconds` da ferramenta no
+        contrato (comandos podem levar até 30 s no Desktop).
+
         `target_host_id` é o computador que pediu a ação (o Desktop manda o próprio id
         junto com a mensagem). Com ele, a call vai só para esse host e nunca cai em outro
         computador da conta. Sem ele (Web, celular, missões), vai para o host visto por
         último.
         """
         start_time = time.time()
+        from tools.device_contract import device_timeout
+
+        timeout = max(timeout, device_timeout(call.name))
         
         # 1. Verifica pool
         pool = await self._resolve_pool()
