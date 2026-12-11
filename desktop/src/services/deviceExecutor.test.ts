@@ -82,13 +82,25 @@ describe("mapeamento para os comandos Rust", () => {
   it.each([
     ["create_folder", { path: "Documentos/x" }, "create_local_directory", { path: "Documentos/x" }],
     ["write_file", { path: "a.txt", content: "oi" }, "write_local_file", { path: "a.txt", content: "oi" }],
-    ["read_file", { path: "a.txt" }, "read_local_file", { path: "a.txt", maxBytes: null }],
+    ["read_file", { path: "a.txt" }, "read_local_file", { path: "a.txt", maxBytes: 5 * 1024 * 1024 }],
     ["list_directory", { path: "Downloads" }, "list_local_directory", { path: "Downloads" }],
     ["execute_command", { command: "dir" }, "execute_system_command", { command: "dir", cwd: null, timeoutSecs: null }],
     ["run_command", { command: "dir", cwd: "C:/dev" }, "execute_system_command", { command: "dir", cwd: "C:/dev", timeoutSecs: null }],
     ["system_power_action", { action: "shutdown" }, "system_power_action_native", { action: "shutdown" }],
-    ["set_system_volume", { level: 30 }, "set_system_volume", { level: 30 }],
+    ["set_system_volume", { level: 30 }, "set_audio_volume", { level: 30, mute: null }],
+    ["set_system_volume", { mute: true }, "set_audio_volume", { level: null, mute: true }],
+    ["manage_application", { app_name: "Spotify", action: "close" }, "close_application", { appName: "Spotify" }],
+    ["press_key", { key: "ctrl+c" }, "press_key", { key: "ctrl+c" }],
+    ["type_text", { text: "Olá, ç" }, "type_text", { text: "Olá, ç" }],
+    ["start_background_process", { command: "npm run dev", working_dir: "Documentos/app" }, "start_background_process",
+      { command: "npm run dev", workingDir: "Documentos/app", name: null }],
+    ["start_background_process", { command: "npm test" }, "start_background_process",
+      { command: "npm test", workingDir: null, name: null }],
+    ["get_background_process_logs", { process_id: "proc_ab12cd34", max_lines: 10 }, "get_background_process_logs",
+      { processId: "proc_ab12cd34", maxLines: 10 }],
+    ["kill_background_process", { process_id: "proc_ab12cd34" }, "kill_background_process", { processId: "proc_ab12cd34" }],
     ["take_screenshot", {}, "take_screenshot", undefined],
+    ["list_background_processes", {}, "list_background_processes", undefined],
   ])("%s → %s", async (name, args, command, expectedArgs) => {
     await executeDeviceTool(name, args);
     if (expectedArgs === undefined) expect(mockedInvoke).toHaveBeenCalledWith(command);
@@ -109,6 +121,32 @@ describe("mapeamento para os comandos Rust", () => {
     const out = await executeDeviceTool("replace_in_file", { path: "a.txt", target_text: "nada", replacement_text: "x" });
     expect(out).toMatch(/^Erro: Texto alvo/);
     expect(mockedInvoke).not.toHaveBeenCalledWith("write_local_file", expect.anything());
+  });
+
+  it("read_file devolve só as linhas pedidas, no formato do Python", async () => {
+    mockedInvoke.mockResolvedValueOnce("um\ndois\ntrês\nquatro\n");
+    const out = await executeDeviceTool("read_file", { path: "C:/x/notas.txt", start_line: 2, end_line: 3 });
+    expect(out).toBe("--- Arquivo: notas.txt (Linhas 2 até 3) ---\n\ndois\ntrês\n");
+  });
+
+  it("read_file sem intervalo lê tudo e avisa arquivo vazio", async () => {
+    mockedInvoke.mockResolvedValueOnce("a\nb");
+    expect(await executeDeviceTool("read_file", { path: "x.txt" })).toBe("--- Arquivo: x.txt (Linhas 1 até 2) ---\n\na\nb");
+    mockedInvoke.mockResolvedValueOnce("");
+    expect(await executeDeviceTool("read_file", { path: "vazio.txt" })).toBe("O arquivo está vazio.");
+  });
+
+  it("read_file corta conteúdo muito grande como o Python", async () => {
+    mockedInvoke.mockResolvedValueOnce("x".repeat(20000));
+    const out = await executeDeviceTool("read_file", { path: "grande.txt" });
+    expect(out).toContain("CONTEÚDO TRUNCADO POR SEGURANÇA");
+    expect(out.length).toBeLessThan(15200);
+  });
+
+  it("manage_application recusa ação fora do contrato antes de chegar ao Rust", async () => {
+    const out = await executeDeviceTool("manage_application", { app_name: "spotify", action: "minimizar" });
+    expect(out).toContain("aceita só: open, close");
+    expect(mockedInvoke).not.toHaveBeenCalled();
   });
 
   it("abre aplicativo por protocolo", async () => {
@@ -158,7 +196,7 @@ describe("validação pelo contrato", () => {
     ["set_volume", { level: "alto" }, "deveria ser integer"],
     ["system_power_action", { action: "explodir" }, "aceita só"],
     ["system_power_action", { action: "restart" }, null],
-    ["press_key", { key: "enter" }, "ainda não está disponível"],
+    ["press_key", { key: "enter" }, null],
     ["toggle_mute", {}, null], // nome interno, fora do contrato
   ])("%s %j", (name, args, expected) => {
     const result = validateDeviceToolArgs(name, args);

@@ -92,8 +92,7 @@
         },
         "required": []
       },
-      "desktop": "partial",
-      "desktop_notes": "Ignora o parâmetro 'mute' (plano E3)."
+      "desktop": "full"
     },
     {
       "name": "system_power_action",
@@ -146,8 +145,7 @@
           "action"
         ]
       },
-      "desktop": "partial",
-      "desktop_notes": "Só abre aplicativos; action='close' devolve erro (plano E3)."
+      "desktop": "full"
     },
     {
       "name": "execute_command",
@@ -212,8 +210,7 @@
           "key"
         ]
       },
-      "desktop": "missing",
-      "desktop_notes": "Ainda não implementada no Desktop (plano E3)."
+      "desktop": "full"
     },
     {
       "name": "type_text",
@@ -232,8 +229,7 @@
           "text"
         ]
       },
-      "desktop": "missing",
-      "desktop_notes": "Ainda não implementada no Desktop (plano E3)."
+      "desktop": "full"
     },
     {
       "name": "take_screenshot",
@@ -308,8 +304,7 @@
           "path"
         ]
       },
-      "desktop": "partial",
-      "desktop_notes": "Ignora start_line/end_line e devolve o arquivo inteiro (até 256 KB) (plano E3)."
+      "desktop": "full"
     },
     {
       "name": "write_file",
@@ -389,8 +384,7 @@
           "command"
         ]
       },
-      "desktop": "missing",
-      "desktop_notes": "Ainda não implementada no Desktop (plano E3)."
+      "desktop": "full"
     },
     {
       "name": "get_background_process_logs",
@@ -413,8 +407,7 @@
           "process_id"
         ]
       },
-      "desktop": "missing",
-      "desktop_notes": "Ainda não implementada no Desktop (plano E3)."
+      "desktop": "full"
     },
     {
       "name": "list_background_processes",
@@ -426,8 +419,7 @@
         "properties": {},
         "required": []
       },
-      "desktop": "missing",
-      "desktop_notes": "Ainda não implementada no Desktop (plano E3)."
+      "desktop": "full"
     },
     {
       "name": "kill_background_process",
@@ -446,8 +438,7 @@
           "process_id"
         ]
       },
-      "desktop": "missing",
-      "desktop_notes": "Ainda não implementada no Desktop (plano E3)."
+      "desktop": "full"
     }
   ]
 }

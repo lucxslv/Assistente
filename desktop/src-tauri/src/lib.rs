@@ -8,7 +8,11 @@ use tauri::{
 };
 use reqwest::Client;
 
+pub mod apps;
+pub mod audio;
+pub mod background;
 pub mod folders;
+pub mod input;
 pub mod guards;
 pub mod music;
 pub mod system;
@@ -510,7 +514,12 @@ async fn execute_system_command(
         timeout_secs.unwrap_or(DEFAULT_COMMAND_TIMEOUT_SECS).clamp(1, MAX_COMMAND_TIMEOUT_SECS),
     );
     tauri::async_runtime::spawn_blocking(move || {
-        let working_dir = cwd.map(|c| resolve_local_user_path(&c));
+        // Sem pasta informada, o perfil do usuário (como um terminal novo); antes valia
+        // a pasta de onde o app foi aberto, que muda de máquina para máquina.
+        let working_dir = Some(match cwd.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+            Some(c) => resolve_local_user_path(c),
+            None => folders::known_user_folder("profile"),
+        });
 
         #[cfg(windows)]
         let mut cmd = {
@@ -1007,6 +1016,14 @@ pub fn run() {
             system::open_path_or_app,
             system::get_local_ip,
             music::download_music,
+            audio::set_audio_volume,
+            apps::close_application,
+            input::press_key,
+            input::type_text,
+            background::start_background_process,
+            background::get_background_process_logs,
+            background::list_background_processes,
+            background::kill_background_process,
             music::read_music_file,
             start_local_backend,
             // Host Service

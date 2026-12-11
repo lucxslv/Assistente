@@ -102,6 +102,26 @@ export async function getRunningProcesses(): Promise<LocalProcessInfo[]> {
   }
 }
 
+// Mesmo formato e limites do motor Python (tools/file_explorer.py::read_file).
+const READ_FILE_MAX_BYTES = 5 * 1024 * 1024;
+const READ_FILE_MAX_CHARS = 15000;
+
+async function readFileLines(path: string, startLine?: unknown, endLine?: unknown): Promise<string> {
+  const text = await readLocalFile(path, READ_FILE_MAX_BYTES);
+  if (!text) return "O arquivo está vazio.";
+  // Mantém as quebras de linha de cada linha (como readlines() no Python).
+  const lines = text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const start = Math.max(1, Number(startLine) || 1);
+  const requestedEnd = endLine !== undefined && endLine !== null ? Number(endLine) : NaN;
+  const end = Number.isFinite(requestedEnd) ? Math.min(lines.length, requestedEnd) : lines.length;
+  let content = lines.slice(start - 1, end).join("");
+  if (content.length > READ_FILE_MAX_CHARS) {
+    content = `${content.slice(0, READ_FILE_MAX_CHARS)}\n\n[...CONTEÚDO TRUNCADO POR SEGURANÇA. O ARQUIVO É MUITO GRANDE...]`;
+  }
+  const fileName = path.split(/[\\/]/).pop() || path;
+  return `--- Arquivo: ${fileName} (Linhas ${start} até ${end}) ---\n\n${content}`;
+}
+
 export async function executeDeviceTool(name: string, args: Record<string, any>): Promise<string> {
   console.log(`[DeviceExecutor] Executando comando nativo no Windows: ${name}`, args);
 
@@ -127,9 +147,7 @@ export async function executeDeviceTool(name: string, args: Record<string, any>)
     }
 
     if (name === "read_file" || name === "view_file" || name === "cat") {
-      const filePath = String(args.path || "");
-      const res = await readLocalFile(filePath);
-      return res;
+      return await readFileLines(String(args.path || ""), args.start_line, args.end_line);
     }
 
     if (name === "list_directory" || name === "file_explorer.list_directory" || name === "ls" || name === "dir") {
@@ -186,6 +204,13 @@ export async function executeDeviceTool(name: string, args: Record<string, any>)
       const appName = String(args.app_name || "").toLowerCase().trim();
       const action = String(args.action || "open").toLowerCase().trim();
 
+      if (action === "close") {
+        return await invoke<string>("close_application", { appName: String(args.app_name || "") });
+      }
+      if (action !== "open") {
+        return `Erro: Ação desconhecida: ${action}. Use 'open' ou 'close'.`;
+      }
+
       if (action === "open") {
         const target = APP_PROTOCOLS[appName] || `${appName}:`;
         if (target.startsWith("http") || target.endsWith(":")) {
@@ -213,9 +238,41 @@ export async function executeDeviceTool(name: string, args: Record<string, any>)
     if (name === "set_volume") return await setMusicVolume(Number(args.level ?? 80));
 
     if (name === "set_system_volume" || name === "volume") {
-      const level = args.level !== undefined ? Number(args.level) : 50;
-      const res = await invoke<string>("set_system_volume", { level });
-      return res;
+      // Core Audio no Rust: define o nível e o mudo (antes o mudo só alternava).
+      const level = args.level !== undefined && args.level !== null ? Number(args.level) : null;
+      const mute = typeof args.mute === "boolean" ? args.mute : null;
+      return await invoke<string>("set_audio_volume", { level, mute });
+    }
+
+    if (name === "press_key") {
+      return await invoke<string>("press_key", { key: String(args.key || "") });
+    }
+
+    if (name === "type_text") {
+      return await invoke<string>("type_text", { text: String(args.text ?? "") });
+    }
+
+    if (name === "start_background_process") {
+      return await invoke<string>("start_background_process", {
+        command: String(args.command || ""),
+        workingDir: args.working_dir ? String(args.working_dir) : null,
+        name: args.name ? String(args.name) : null,
+      });
+    }
+
+    if (name === "get_background_process_logs") {
+      return await invoke<string>("get_background_process_logs", {
+        processId: String(args.process_id || ""),
+        maxLines: args.max_lines !== undefined && args.max_lines !== null ? Number(args.max_lines) : null,
+      });
+    }
+
+    if (name === "list_background_processes") {
+      return await invoke<string>("list_background_processes");
+    }
+
+    if (name === "kill_background_process") {
+      return await invoke<string>("kill_background_process", { processId: String(args.process_id || "") });
     }
 
     if (name === "toggle_mute" || name === "mute") {
