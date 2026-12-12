@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$DryRun
 )
 
@@ -14,31 +14,41 @@ $sourceWorktreeAdded = $false
 # Envia direto pela URL: assim o deploy não depende de um remote configurado em cada clone.
 $deployRepository = "https://github.com/lucxslv/Web-Charlie.git"
 
+# git e npm escrevem progresso e avisos no stderr. No Windows PowerShell, com
+# "Stop", isso vira erro e aborta o deploy quando a saída é capturada (terminal
+# integrado, tarefas, Charlie). O sucesso de cada comando é o código de saída.
+function Invoke-Native {
+    $ErrorActionPreference = "Continue"
+    $command = $args[0]
+    $arguments = @($args | Select-Object -Skip 1)
+    & $command @arguments 2>&1 | ForEach-Object { "$_" }
+}
+
 Push-Location $repositoryRoot
 try {
     Write-Host "=== Charlie Web Deploy ===" -ForegroundColor Cyan
     Write-Host "Conferindo acesso a $deployRepository..." -ForegroundColor Yellow
-    git ls-remote --heads $deployRepository main | Out-Null
+    Invoke-Native git ls-remote --heads $deployRepository main | Out-Null
     if ($LASTEXITCODE -ne 0) {
         throw "Sem acesso a $deployRepository. Confira o login do git no GitHub."
     }
 
     Write-Host "Preparando uma exportação autônoma do Web Chat..." -ForegroundColor Yellow
 
-    git subtree split --prefix=web-chat -b $branchName
+    Invoke-Native git subtree split --prefix=web-chat -b $branchName
     if ($LASTEXITCODE -ne 0) {
         throw "Não foi possível gerar o subtree de web-chat."
     }
     $branchCreated = $true
 
     New-Item -ItemType Directory -Path $temporaryRoot -Force | Out-Null
-    git worktree add --detach $exportWorktree $branchName
+    Invoke-Native git worktree add --detach $exportWorktree $branchName
     if ($LASTEXITCODE -ne 0) {
         throw "Não foi possível criar a worktree temporária de exportação."
     }
     $exportWorktreeAdded = $true
 
-    git worktree add --detach $sourceWorktree HEAD
+    Invoke-Native git worktree add --detach $sourceWorktree HEAD
     if ($LASTEXITCODE -ne 0) {
         throw "Não foi possível carregar os arquivos compartilhados do commit atual."
     }
@@ -68,27 +78,27 @@ try {
     )
 
     Write-Host "Validando a exportação com instalação limpa e build..." -ForegroundColor Yellow
-    npm --prefix $exportWorktree ci
+    Invoke-Native npm --prefix $exportWorktree ci
     if ($LASTEXITCODE -ne 0) {
         throw "A instalação limpa da exportação falhou."
     }
 
-    npm --prefix $exportWorktree run build
+    Invoke-Native npm --prefix $exportWorktree run build
     if ($LASTEXITCODE -ne 0) {
         throw "O build da exportação falhou."
     }
 
-    git -C $exportWorktree add -- src\components\chat\MarkdownRenderer.tsx shared
+    Invoke-Native git -C $exportWorktree add '--' src\components\chat\MarkdownRenderer.tsx shared
     if ($LASTEXITCODE -ne 0) {
         throw "Não foi possível preparar os arquivos compartilhados para a exportação."
     }
 
-    git -C $exportWorktree commit -m "build(web-chat): package shared rich renderer"
+    Invoke-Native git -C $exportWorktree commit -m "build(web-chat): package shared rich renderer"
     if ($LASTEXITCODE -ne 0) {
         throw "Não foi possível criar o commit temporário da exportação."
     }
 
-    git -C $exportWorktree branch --force $branchName HEAD
+    Invoke-Native git -C $exportWorktree branch --force $branchName HEAD
     if ($LASTEXITCODE -ne 0) {
         throw "Não foi possível atualizar a referência temporária da exportação."
     }
@@ -99,7 +109,7 @@ try {
     else {
         Write-Host "Enviando para $deployRepository (main)..." -ForegroundColor Yellow
         $refspec = "$($branchName):main"
-        git push $deployRepository $refspec --force
+        Invoke-Native git push $deployRepository $refspec --force
         if ($LASTEXITCODE -ne 0) {
             throw "Erro ao enviar a exportação para o repositório web-charlie."
         }
@@ -114,13 +124,13 @@ catch {
 }
 finally {
     if ($exportWorktreeAdded) {
-        git worktree remove --force $exportWorktree | Out-Null
+        Invoke-Native git worktree remove --force $exportWorktree | Out-Null
     }
     if ($sourceWorktreeAdded) {
-        git worktree remove --force $sourceWorktree | Out-Null
+        Invoke-Native git worktree remove --force $sourceWorktree | Out-Null
     }
     if ($branchCreated) {
-        git branch -D $branchName | Out-Null
+        Invoke-Native git branch -D $branchName | Out-Null
     }
     if (Test-Path -LiteralPath $temporaryRoot) {
         Remove-Item -LiteralPath $temporaryRoot -Recurse -Force
