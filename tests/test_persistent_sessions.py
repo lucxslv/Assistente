@@ -266,11 +266,16 @@ async def test_supabase_login_marks_session_for_upstream_checks():
     assert issued.await_args.kwargs.get("provider") == "supabase"
 
 
-async def _login_with_profile(profile, email="dono@example.com"):
+async def _login_with_profile(profile, email="dono@example.com", user_metadata=None, app_metadata=None):
     """Login Supabase com um perfil já gravado (memória) para o e-mail."""
     upsert = AsyncMock(return_value={})
-    answer = {"access_token": "sb-jwt-1h", "user": {"id": "uuid-1", "email": email, "user_metadata": {"name": "Dono"}}}
+    user = {"id": "uuid-1", "email": email, "user_metadata": {"name": "Dono", **(user_metadata or {})}}
+    if app_metadata is not None:
+        user["app_metadata"] = app_metadata
+    answer = {"access_token": "sb-jwt-1h", "user": user}
     with (
+        patch.dict("os.environ", {"ADMIN_EMAIL": ""}),
+        patch("api.routes.admin.config", _supabase_config()),
         patch("api.routes.auth.config", _supabase_config()),
         patch("api.routes.auth.rate_limiter.enforce", AsyncMock()),
         patch("api.routes.auth.get_or_init_db_pool", AsyncMock(return_value=None)),
@@ -295,3 +300,52 @@ async def test_admin_profile_of_another_account_does_not_grant_admin():
     result, upsert = await _login_with_profile({"user_id": "uuid-outro", "role": "admin"})
     assert result.user.is_admin is False
     assert upsert.await_args.kwargs["role"] == "user"
+
+
+@pytest.mark.asyncio
+async def test_user_metadata_is_admin_does_not_grant_admin_on_login():
+    """user_metadata é editável pelo próprio usuário (auth.updateUser com a chave anon)."""
+    result, upsert = await _login_with_profile(
+        {"user_id": "uuid-1", "role": "user"},
+        email="invasor@example.com",
+        user_metadata={"is_admin": True},
+    )
+    assert result.user.is_admin is False
+    assert upsert.await_args.kwargs["role"] == "user"
+
+
+@pytest.mark.asyncio
+async def test_app_metadata_admin_role_still_grants_admin_on_login():
+    result, upsert = await _login_with_profile(
+        {"user_id": "uuid-1", "role": "user"},
+        app_metadata={"role": "admin"},
+    )
+    assert result.user.is_admin is True
+    assert upsert.await_args.kwargs["role"] == "admin"
+
+
+@pytest.mark.asyncio
+async def test_user_metadata_is_admin_does_not_grant_admin_on_supabase_jwt():
+    auth_module._token_cache.clear()
+    answer = {
+        "id": "uuid-9",
+        "email": "invasor@example.com",
+        "user_metadata": {"name": "Invasor", "is_admin": True},
+    }
+
+    async def same_user(user):
+        return user
+
+    with (
+        patch.dict("os.environ", {"ADMIN_EMAIL": ""}),
+        patch("api.routes.admin.config", _supabase_config()),
+        patch("api.routes.auth.config", _supabase_config()),
+        patch("api.routes.auth._is_token_revoked_in_db", AsyncMock(return_value=False)),
+        patch("api.routes.auth._enrich_user_with_profile", same_user),
+        patch("urllib.request.urlopen", lambda request, timeout=0: _HttpResponse(answer)),
+    ):
+        user = await verify_supabase_token("eyJ.supabase.jwt-com-metadata-forjada")
+    auth_module._token_cache.clear()
+    assert user["id"] == "uuid-9"
+    assert user["is_admin"] is False
+    assert user["role"] == "user"
