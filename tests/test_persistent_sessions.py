@@ -324,28 +324,46 @@ async def test_app_metadata_admin_role_still_grants_admin_on_login():
     assert upsert.await_args.kwargs["role"] == "admin"
 
 
-@pytest.mark.asyncio
-async def test_user_metadata_is_admin_does_not_grant_admin_on_supabase_jwt():
+async def _verify_supabase_jwt(answer, profile_role=None):
+    """Valida um JWT do Supabase cuja resposta de /auth/v1/user é `answer`."""
     auth_module._token_cache.clear()
-    answer = {
-        "id": "uuid-9",
-        "email": "invasor@example.com",
-        "user_metadata": {"name": "Invasor", "is_admin": True},
-    }
 
     async def same_user(user):
         return user
 
+    role_lookup = AsyncMock(return_value=profile_role)
     with (
         patch.dict("os.environ", {"ADMIN_EMAIL": ""}),
         patch("api.routes.admin.config", _supabase_config()),
         patch("api.routes.auth.config", _supabase_config()),
         patch("api.routes.auth._is_token_revoked_in_db", AsyncMock(return_value=False)),
         patch("api.routes.auth._enrich_user_with_profile", same_user),
+        patch("api.routes.auth._profile_role", role_lookup),
         patch("urllib.request.urlopen", lambda request, timeout=0: _HttpResponse(answer)),
     ):
-        user = await verify_supabase_token("eyJ.supabase.jwt-com-metadata-forjada")
+        user = await verify_supabase_token("eyJ.supabase.jwt-de-teste")
     auth_module._token_cache.clear()
+    return user, role_lookup
+
+
+@pytest.mark.asyncio
+async def test_user_metadata_is_admin_does_not_grant_admin_on_supabase_jwt():
+    user, _ = await _verify_supabase_jwt(
+        {"id": "uuid-9", "email": "invasor@example.com", "user_metadata": {"name": "Invasor", "is_admin": True}},
+        profile_role="user",
+    )
     assert user["id"] == "uuid-9"
     assert user["is_admin"] is False
     assert user["role"] == "user"
+
+
+@pytest.mark.asyncio
+async def test_admin_role_in_the_profile_still_grants_admin_on_supabase_jwt():
+    """O papel gravado no perfil vale como no login e em _refresh_session_user."""
+    user, role_lookup = await _verify_supabase_jwt(
+        {"id": "uuid-7", "email": "dono@example.com", "user_metadata": {"name": "Dono"}},
+        profile_role="admin",
+    )
+    role_lookup.assert_awaited_with("uuid-7")
+    assert user["is_admin"] is True
+    assert user["role"] == "admin"

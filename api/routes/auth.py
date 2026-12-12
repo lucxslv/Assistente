@@ -578,10 +578,13 @@ async def verify_supabase_token(token: str) -> Optional[dict]:
             from api.routes.admin import is_admin_email
             # user_metadata é editável pelo próprio usuário com a chave anon
             # (auth.updateUser): nunca serve de fonte de admin. app_metadata só o
-            # service role grava.
+            # service role grava. O papel 'admin' gravado no perfil da mesma conta
+            # (por user_id) vale, como no login e em _refresh_session_user.
+            u_id = str(data.get("id") or "")
             is_adm = (
                 is_admin_email(u_email)
                 or data.get("app_metadata", {}).get("role") == "admin"
+                or (bool(u_id) and await _profile_role(u_id) == "admin")
             )
             user_info = {
                 "id": data.get("id"),
