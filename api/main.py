@@ -79,6 +79,10 @@ ALLOWED_ORIGINS = [
     # Ambientes de Produção Oficiais
     "https://web-charlie.vercel.app",
     "https://assistente-xi.vercel.app",
+    # Domínio próprio: site (web-charlie) na raiz e no www, API (assistente) em api.
+    "https://iamcharlie.cv",
+    "https://www.iamcharlie.cv",
+    "https://api.iamcharlie.cv",
 ]
 
 def _build_origin_regex() -> str:
