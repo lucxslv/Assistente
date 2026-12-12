@@ -4,7 +4,7 @@ import { fileURLToPath, URL } from 'node:url';
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
-  const proxyTarget = env.VITE_PROXY_TARGET || 'https://assistente-xi.vercel.app';
+  const proxyTarget = env.VITE_PROXY_TARGET || 'https://api.iamcharlie.cv';
   return {
     plugins: [react()],
     resolve: {

@@ -11,10 +11,18 @@ $sourceWorktree = Join-Path $temporaryRoot "source"
 $branchCreated = $false
 $exportWorktreeAdded = $false
 $sourceWorktreeAdded = $false
+# Envia direto pela URL: assim o deploy não depende de um remote configurado em cada clone.
+$deployRepository = "https://github.com/lucxslv/Web-Charlie.git"
 
 Push-Location $repositoryRoot
 try {
     Write-Host "=== Charlie Web Deploy ===" -ForegroundColor Cyan
+    Write-Host "Conferindo acesso a $deployRepository..." -ForegroundColor Yellow
+    git ls-remote --heads $deployRepository main | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Sem acesso a $deployRepository. Confira o login do git no GitHub."
+    }
+
     Write-Host "Preparando uma exportação autônoma do Web Chat..." -ForegroundColor Yellow
 
     git subtree split --prefix=web-chat -b $branchName
@@ -89,15 +97,15 @@ try {
         Write-Host "DRY RUN concluído: instalação, build e empacotamento passaram; nenhum push foi feito." -ForegroundColor Green
     }
     else {
-        Write-Host "Enviando para https://github.com/lucxslv/Web-Charlie.git (main)..." -ForegroundColor Yellow
+        Write-Host "Enviando para $deployRepository (main)..." -ForegroundColor Yellow
         $refspec = "$($branchName):main"
-        git push web-charlie $refspec --force
+        git push $deployRepository $refspec --force
         if ($LASTEXITCODE -ne 0) {
             throw "Erro ao enviar a exportação para o repositório web-charlie."
         }
 
         Write-Host "SUCESSO: Deploy do Web Charlie disparado na Vercel!" -ForegroundColor Green
-        Write-Host "Acompanhe em: https://web-charlie.vercel.app" -ForegroundColor Cyan
+        Write-Host "Acompanhe em: https://www.iamcharlie.cv" -ForegroundColor Cyan
     }
 }
 catch {
