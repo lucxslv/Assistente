@@ -34,7 +34,7 @@ function resolveDefaultApi(): string {
     return import.meta.env.VITE_CHARLIE_API_URL.replace(/\/+$/, '');
   }
 
-  // 2. Por padrão, conecta-se diretamente à API da Nuvem (assistente-xi.vercel.app)
+  // 2. Por padrão, conecta-se diretamente à API da Nuvem (api.iamcharlie.cv)
   // garantindo uso 100% imediato e pré-configurado sem exigir servidor Python local ativo.
   return CLOUD_API;
 }

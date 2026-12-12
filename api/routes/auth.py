@@ -1195,8 +1195,17 @@ async def login(data: LoginRequest, request: Request, response: Response):
                 )
 
             from api.routes.admin import is_admin_email
+            # O papel 'admin' já gravado no perfil vale como no login com senha local e
+            # na validação da sessão. Sem isso, um login onde ADMIN_EMAIL não reconhece
+            # o e-mail regravava o perfil como 'user' e o painel de admin sumia.
+            profile_is_admin = (
+                bool(local_prof)
+                and str(local_prof.get("user_id") or "") == user_id
+                and local_prof.get("role") == "admin"
+            )
             is_adm = (
                 is_admin_email(clean_email)
+                or profile_is_admin
                 or user_obj.get("app_metadata", {}).get("role") == "admin"
                 or user_obj.get("user_metadata", {}).get("is_admin") is True
             )

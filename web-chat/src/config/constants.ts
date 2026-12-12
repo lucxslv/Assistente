@@ -3,7 +3,7 @@
  * Evita divergência entre api.ts, transport.ts e vite.config.ts.
  */
 
-export const CLOUD_API_BASE = 'https://assistente-xi.vercel.app/api';
+export const CLOUD_API_BASE = 'https://api.iamcharlie.cv/api';
 export const LOCAL_API_BASE = 'http://127.0.0.1:8005/api';
 
 // Fallback WS derived from CLOUD_API_BASE when no explicit WS URL is set.
